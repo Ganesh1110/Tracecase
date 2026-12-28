@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 
+from tracecase.accessibility import AccessibilityAudit, AxeCoreRunner, summarize_audits
 from tracecase.exploration.extractor import extract_page_surface
 from tracecase.exploration.models import (
     AppNavigationGraph,
@@ -21,6 +22,12 @@ from tracecase.exploration.models import (
     PageNode,
     PageTransition,
     normalize_url,
+)
+from tracecase.performance import (
+    PerformanceBudgetResult,
+    PerformanceCollector,
+    WebVitalsMetrics,
+    evaluate_budget,
 )
 
 logger = logging.getLogger("tracecase.exploration.worker")
@@ -57,6 +64,13 @@ class ExplorationWorker:
         self.visited_urls: set[str] = set()
         self.visited_fingerprints: set[str] = set()
         self.interaction_count = 0
+        self.a11y_runner = AxeCoreRunner()
+        self.performance_collector = (
+            PerformanceCollector(config.budget) if config.performance else None
+        )
+        self.accessibility_audits: list[AccessibilityAudit] = []
+        self.web_vitals_samples: list[WebVitalsMetrics] = []
+        self.budget_results: list[PerformanceBudgetResult] = []
 
         # Allowed origins
         self.allowed_origins: set[str] = set()
@@ -101,10 +115,17 @@ class ExplorationWorker:
         try:
             launcher = getattr(playwright, self.config.browser)
             browser = await launcher.launch(headless=self.config.headless)
-            context = await browser.new_context(
-                viewport={"width": 1280, "height": 800},
-                ignore_https_errors=True,
-            )
+            if self.config.emulation is not None:
+                context_kwargs = self.config.emulation.resolved_context_kwargs(
+                    default_viewport=(1280, 800)
+                )
+                context_kwargs["ignore_https_errors"] = True
+                context = await browser.new_context(**context_kwargs)
+            else:
+                context = await browser.new_context(
+                    viewport={"width": 1280, "height": 800},
+                    ignore_https_errors=True,
+                )
 
             # Apply cookies if provided
             if self.config.auth_cookies:
@@ -116,6 +137,9 @@ class ExplorationWorker:
 
             page = await context.new_page()
             page.set_default_timeout(10000)
+            if self.performance_collector is not None:
+                await self.performance_collector.attach(context)
+                await self.performance_collector.attach_page(page)
 
             # Auto-handle dialogs (alerts, confirms, prompts) so they never freeze exploration
             page.on("dialog", lambda dialog: asyncio.create_task(dialog.dismiss()))
@@ -219,6 +243,40 @@ class ExplorationWorker:
                 except Exception as shot_err:
                     logger.debug("Could not take exploration screenshot: %s", shot_err)
 
+                # 5b. Audits and Web Vitals for this discovered page
+                page_audit: AccessibilityAudit | None = None
+                if self.config.accessibility:
+                    try:
+                        page_audit = await self.a11y_runner.audit(
+                            page,
+                            url=current_actual_url,
+                            locale=(
+                                self.config.emulation.locale
+                                if self.config.emulation is not None
+                                else None
+                            ),
+                            severities=self.config.a11y_severity_filter,
+                            min_severity=self.config.a11y_min_severity,
+                            tags=self.config.a11y_tags,
+                        )
+                        self.accessibility_audits.append(page_audit)
+                    except Exception as audit_err:
+                        logger.debug("Accessibility audit failed for %s: %s", current_actual_url, audit_err)
+
+                page_vitals: WebVitalsMetrics | None = None
+                if self.performance_collector is not None:
+                    try:
+                        page_vitals = await self.performance_collector.collect(page)
+                        self.web_vitals_samples.append(page_vitals)
+                        if self.performance_collector.budget is not None:
+                            self.budget_results.append(
+                                evaluate_budget(
+                                    page_vitals, self.performance_collector.budget
+                                )
+                            )
+                    except Exception as vitals_err:
+                        logger.debug("Web Vitals collection failed for %s: %s", current_actual_url, vitals_err)
+
                 # 6. Create Page Node
                 node_id = f"node_{len(self.graph.nodes) + 1}"
                 node = PageNode(
@@ -234,6 +292,8 @@ class ExplorationWorker:
                     interactive_elements=interactive_elements,
                     links=links,
                     screenshot_path=screenshot_rel_path,
+                    accessibility=page_audit,
+                    web_vitals=page_vitals,
                 )
                 self.graph.nodes[current_actual_url] = node
 
@@ -264,6 +324,14 @@ class ExplorationWorker:
                         "forms_count": len(node.forms),
                         "interactive_count": len(node.interactive_elements),
                         "total_pages": len(self.graph.nodes),
+                        "accessibility_violations": (
+                            len(node.accessibility.violations) if node.accessibility else 0
+                        ),
+                        "web_vitals": (
+                            node.web_vitals.model_dump(mode="json", exclude={"resources"})
+                            if node.web_vitals
+                            else None
+                        ),
                     },
                 )
 
@@ -283,6 +351,32 @@ class ExplorationWorker:
                                 )
                             )
 
+            if self.accessibility_audits:
+                self.graph.accessibility_summary = summarize_audits(self.accessibility_audits)
+            if self.web_vitals_samples:
+                samples = self.web_vitals_samples
+                self.graph.performance_summary = {
+                    "pages_measured": len(samples),
+                    "average_fcp_ms": round(sum(s.fcp_ms for s in samples) / len(samples), 2),
+                    "average_lcp_ms": round(sum(s.lcp_ms for s in samples) / len(samples), 2),
+                    "average_cls": round(sum(s.cls for s in samples) / len(samples), 4),
+                    "average_inp_ms": round(sum(s.inp_ms for s in samples) / len(samples), 2),
+                    "average_ttfb_ms": round(sum(s.ttfb_ms for s in samples) / len(samples), 2),
+                    "total_transfer_size_bytes": sum(
+                        s.total_transfer_size_bytes for s in samples
+                    ),
+                }
+                if self.budget_results:
+                    self.graph.performance_summary["budget"] = {
+                        "evaluations": len(self.budget_results),
+                        "passed": all(result.passed for result in self.budget_results),
+                        "breach_count": sum(
+                            len(result.breaches) for result in self.budget_results
+                        ),
+                    }
+            if self.config.emulation is not None:
+                self.graph.emulation = self.config.emulation.summarize()
+
             await self._emit(
                 "exploration_completed",
                 {
@@ -290,6 +384,8 @@ class ExplorationWorker:
                     "total_pages": len(self.graph.nodes),
                     "total_transitions": len(self.graph.transitions),
                     "total_forms": self.graph.total_forms,
+                    "accessibility_summary": self.graph.accessibility_summary,
+                    "performance_summary": self.graph.performance_summary,
                     "duration_seconds": round(time.monotonic() - start_time, 2),
                 },
             )

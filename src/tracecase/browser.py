@@ -1,9 +1,11 @@
 """Browser management for Tracecase."""
 
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+
+from tracecase.emulation import EmulationConfig, normalize_emulation
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +26,8 @@ class BrowserManager:
         viewport: tuple[int, int] = (1280, 720),
         timeout: int = 30000,
         launch_args: list[str] | None = None,
+        emulation: EmulationConfig | dict[str, Any] | None = None,
+        context_options: dict[str, Any] | None = None,
     ) -> None:
         """
         Initialize browser manager.
@@ -40,6 +44,8 @@ class BrowserManager:
         self.viewport = {"width": viewport[0], "height": viewport[1]}
         self.timeout = timeout
         self.launch_args = launch_args
+        self.emulation = normalize_emulation(emulation)
+        self.context_options = dict(context_options or {})
 
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
@@ -105,9 +111,15 @@ class BrowserManager:
                 launch_kwargs["args"] = self.launch_args
             self._browser = await launcher.launch(**launch_kwargs)
 
-        self._context = await self._browser.new_context(
-            viewport={"width": self.viewport["width"], "height": self.viewport["height"]},
-        )
+        context_kwargs: dict[str, Any] = {
+            "viewport": {"width": self.viewport["width"], "height": self.viewport["height"]},
+        }
+        if self.emulation is not None:
+            context_kwargs = self.emulation.resolved_context_kwargs(
+                default_viewport=(self.viewport["width"], self.viewport["height"])
+            )
+        context_kwargs.update(self.context_options)
+        self._context = await self._browser.new_context(**context_kwargs)
         self._context.set_default_navigation_timeout(0)
         self._context.set_default_timeout(self.timeout)
         self._page = await self._context.new_page()

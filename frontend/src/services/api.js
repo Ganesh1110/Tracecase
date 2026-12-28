@@ -405,6 +405,25 @@ export const api = {
   // Local Device & Browser Discovery Hub (Phase 4)
   getAvailableDevices: () =>
     request('/devices/available'),
+  getDevicePresets: () => request('/devices/presets'),
+  getLocaleMatrix: () => request('/locales/matrix'),
+
+  // Phase 1 Testing Capabilities: Emulation, Localization, A11y, Web Vitals
+  runLocaleMatrix: (testcaseId, data = {}) =>
+    request(`/testcases/${encodeURIComponent(testcaseId)}/locales`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  runAccessibilityAudit: (testcaseId, data = {}) =>
+    request(`/testcases/${encodeURIComponent(testcaseId)}/accessibility`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  runPerformanceAudit: (testcaseId, data = {}) =>
+    request(`/testcases/${encodeURIComponent(testcaseId)}/performance`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   // Agent Assurance & Multi-Agent Testing (Phase 4)
   getAgentSuites: (projectId = 'default_project') =>

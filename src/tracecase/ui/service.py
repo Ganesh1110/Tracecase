@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tracecase.codegen.pytest_exporter import generate_pytest_code
+from tracecase.emulation import EmulationConfig
 from tracecase.exporters.html_exporter import HTMLExporter
 from tracecase.exporters.markdown_exporter import MarkdownExporter
 from tracecase.models import ElementInfo, Step, TestCase
@@ -42,6 +43,7 @@ class RecordingSessionManager:
         timeout: int = 0,
         project_id: str = "default_project",
         embedded: bool = True,
+        emulation: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Start a new recording session."""
         if embedded and (timeout == 30000 or timeout is None):
@@ -88,6 +90,7 @@ class RecordingSessionManager:
                 "steps": [],
                 "console_errors_count": 0,
                 "network_requests_count": 0,
+                "emulation": emulation,
             }
 
             # Create and register recorder immediately
@@ -107,7 +110,14 @@ class RecordingSessionManager:
                 session_id=session_id,
                 stream_token=stream_token,
                 project_id=project_id,
+                emulation=emulation,
             )
+            recorder_emulation = getattr(recorder, "emulation", None)
+            if (
+                isinstance(recorder_emulation, EmulationConfig)
+                and self.current_session is not None
+            ):
+                self.current_session["emulation"] = recorder_emulation.summarize()
             stream_mgr.register_session(recorder)
             self._recorder = recorder
 
@@ -124,7 +134,7 @@ class RecordingSessionManager:
             # Wait for recorder to be initialized and ready
             try:
                 await asyncio.wait_for(recorder.ready_event.wait(), timeout=15.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.warning("Recorder ready event timed out for session %s", session_id)
 
             return dict(self.current_session)
@@ -451,6 +461,19 @@ async def execute_replay(
     visual_diff: bool = False,
     diff_threshold: float = 0.1,
     diff_fail: bool = False,
+    emulation: dict[str, Any] | None = None,
+    accessibility: bool = False,
+    a11y_severity_filter: list[str] | None = None,
+    a11y_min_severity: str | None = None,
+    a11y_tags: list[str] | None = None,
+    accessibility_fail: bool = False,
+    performance: bool = False,
+    budget: dict[str, Any] | None = None,
+    budget_fail: bool = False,
+    devtools: bool = False,
+    verify_language: bool = False,
+    expected_locale_text: str | None = None,
+    capture_final_screenshot: bool = False,
 ) -> ReplayResult:
     """Run ReplayEngine on a test case and return the result."""
     tc_file, testcase = resolve_testcase_file(identifier)
@@ -470,6 +493,19 @@ async def execute_replay(
         visual_fail=diff_fail,
         output_dir=output_dir,
         testcase_dir=testcase_dir,
+        emulation=emulation,
+        accessibility=accessibility,
+        a11y_severity_filter=a11y_severity_filter,
+        a11y_min_severity=a11y_min_severity,
+        a11y_tags=a11y_tags,
+        accessibility_fail=accessibility_fail,
+        performance=performance,
+        budget=budget,
+        budget_fail=budget_fail,
+        devtools=devtools,
+        verify_language=verify_language,
+        expected_locale_text=expected_locale_text,
+        capture_final_screenshot=capture_final_screenshot,
     )
 
     result = await engine.run()

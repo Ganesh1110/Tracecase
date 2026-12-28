@@ -1,10 +1,13 @@
 """Data models for replay and assertions."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from tracecase.accessibility import AccessibilityAudit
+from tracecase.localization import LanguageVerificationResult
+from tracecase.performance import PerformanceBudgetResult, WebVitalsMetrics
 from tracecase.replay.visual import VisualDiffResult
 
 AssertionKind = Literal["status", "no_page_error", "url", "text", "visible", "custom"]
@@ -44,6 +47,9 @@ class StepResult(BaseModel):
     assertions: list[AssertionResult] = Field(default_factory=list)
     screenshot: str | None = None
     visual_diff: VisualDiffResult | None = None
+    web_vitals: WebVitalsMetrics | None = None
+    performance_budget: PerformanceBudgetResult | None = None
+    accessibility: AccessibilityAudit | None = None
     error: str | None = None
     duration_ms: float = 0.0
 
@@ -62,3 +68,11 @@ class ReplayResult(BaseModel):
     execution_duration_ms: float = 0.0
     teardown_ms: float = 0.0
     total_duration_ms: float = 0.0
+    web_vitals: WebVitalsMetrics | None = None
+    performance_budget: PerformanceBudgetResult | None = None
+    accessibility_summary: dict[str, Any] | None = None
+    language_verification: LanguageVerificationResult | None = None
+    final_screenshot: str | None = None
+    devtools_snapshot: dict[str, Any] | None = None
+    emulation: dict[str, Any] | None = None
+    locale: str | None = None

@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from tracecase.emulation import EmulationConfig
+
 
 class ElementInfo(BaseModel):
     """Information about a DOM element."""
@@ -119,6 +121,10 @@ class TestCase(BaseModel):
     browser: str = Field(description="Browser used for recording")
     viewport: dict[str, int] = Field(description="Viewport size: width, height")
     user_agent: str = Field(description="User agent string")
+    emulation: EmulationConfig | None = Field(
+        default=None,
+        description="Recorded geolocation, locale, timezone, and device context overrides",
+    )
 
     # Steps
     steps: list[Step] = Field(default_factory=list, description="List of recorded steps")

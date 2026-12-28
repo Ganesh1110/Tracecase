@@ -15,6 +15,13 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from tracecase.device_presets import (
+    get_mobile_emulation_presets as _shared_mobile_presets,
+)
+from tracecase.device_presets import (
+    get_responsive_breakpoints,
+)
+
 
 def discover_desktop_browsers() -> list[dict[str, Any]]:
     """Auto-detect locally installed desktop browsers and Playwright browser caches."""
@@ -245,59 +252,8 @@ def discover_ios_simulators() -> dict[str, Any]:
 
 
 def get_mobile_emulation_presets() -> list[dict[str, Any]]:
-    """Return responsive mobile device profiles matching KaneAI device matrices."""
-    return [
-        {
-            "id": "iphone_16_pro_max",
-            "name": "Apple iPhone 16 Pro Max",
-            "platform": "iOS",
-            "viewport": {"width": 430, "height": 932},
-            "deviceScaleFactor": 3.0,
-            "isMobile": True,
-            "hasTouch": True,
-            "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
-        },
-        {
-            "id": "iphone_15_pro",
-            "name": "Apple iPhone 15 Pro",
-            "platform": "iOS",
-            "viewport": {"width": 393, "height": 852},
-            "deviceScaleFactor": 3.0,
-            "isMobile": True,
-            "hasTouch": True,
-            "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
-        },
-        {
-            "id": "pixel_8_pro",
-            "name": "Google Pixel 8 Pro",
-            "platform": "Android",
-            "viewport": {"width": 412, "height": 892},
-            "deviceScaleFactor": 3.5,
-            "isMobile": True,
-            "hasTouch": True,
-            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36",
-        },
-        {
-            "id": "galaxy_s24_ultra",
-            "name": "Samsung Galaxy S24 Ultra",
-            "platform": "Android",
-            "viewport": {"width": 412, "height": 915},
-            "deviceScaleFactor": 3.5,
-            "isMobile": True,
-            "hasTouch": True,
-            "userAgent": "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36",
-        },
-        {
-            "id": "ipad_pro_11",
-            "name": "Apple iPad Pro 11-inch",
-            "platform": "iPadOS",
-            "viewport": {"width": 834, "height": 1194},
-            "deviceScaleFactor": 2.0,
-            "isMobile": True,
-            "hasTouch": True,
-            "userAgent": "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
-        },
-    ]
+    """Return shared device presets (kept as a thin wrapper for existing API imports)."""
+    return _shared_mobile_presets()
 
 
 def get_all_available_devices() -> dict[str, Any]:
@@ -307,4 +263,5 @@ def get_all_available_devices() -> dict[str, Any]:
         "adb": discover_android_devices(),
         "simulators": discover_ios_simulators(),
         "mobile_emulation_presets": get_mobile_emulation_presets(),
+        "responsive_breakpoints": get_responsive_breakpoints(),
     }

@@ -9,6 +9,10 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from pydantic import BaseModel, Field
 
+from tracecase.accessibility import AccessibilityAudit
+from tracecase.emulation import EmulationConfig
+from tracecase.performance import PerformanceBudget, WebVitalsMetrics
+
 
 def normalize_url(url: str, strip_query: bool = False) -> str:
     """
@@ -127,6 +131,8 @@ class PageNode(BaseModel):
     interactive_elements: list[InteractiveElement] = Field(default_factory=list)
     links: list[str] = Field(default_factory=list)
     screenshot_path: str | None = None
+    accessibility: AccessibilityAudit | None = None
+    web_vitals: WebVitalsMetrics | None = None
     discovered_at: datetime = Field(default_factory=datetime.now)
 
 
@@ -137,6 +143,9 @@ class AppNavigationGraph(BaseModel):
     start_url: str
     nodes: dict[str, PageNode] = Field(default_factory=dict)
     transitions: list[PageTransition] = Field(default_factory=list)
+    accessibility_summary: dict[str, Any] | None = None
+    performance_summary: dict[str, Any] | None = None
+    emulation: dict[str, Any] | None = None
 
     @property
     def total_pages(self) -> int:
@@ -168,6 +177,13 @@ class ExplorationConfig(BaseModel):
     browser: Literal["chromium", "firefox", "webkit"] = "chromium"
     allow_destructive: bool = False
     auth_cookies: list[dict[str, Any]] | None = None
+    emulation: EmulationConfig | None = None
+    accessibility: bool = False
+    a11y_severity_filter: list[str] | None = None
+    a11y_min_severity: str | None = None
+    a11y_tags: list[str] | None = None
+    performance: bool = False
+    budget: PerformanceBudget | None = None
     auth_headers: dict[str, str] | None = None
 
 

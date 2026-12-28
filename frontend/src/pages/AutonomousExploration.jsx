@@ -71,6 +71,13 @@ export function AutonomousExploration() {
   const [maxInteractions, setMaxInteractions] = useState(50);
   const [timeoutSecs, setTimeoutSecs] = useState(120);
   const [browserType, setBrowserType] = useState('chromium');
+  const [devicePresets, setDevicePresets] = useState([]);
+  const [devicePreset, setDevicePreset] = useState('');
+  const [localeOverride, setLocaleOverride] = useState('');
+  const [timezoneOverride, setTimezoneOverride] = useState('');
+  const [runAccessibility, setRunAccessibility] = useState(false);
+  const [runPerformance, setRunPerformance] = useState(false);
+  const [budgetLcp, setBudgetLcp] = useState('');
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -79,6 +86,13 @@ export function AutonomousExploration() {
 
   const { showToast } = useToast();
   const pollingRef = useRef(null);
+
+  useEffect(() => {
+    api
+      .getDevicePresets()
+      .then((res) => setDevicePresets(res.device_presets || []))
+      .catch(() => {});
+  }, []);
 
   // Load exploration runs
   const loadRuns = async () => {
@@ -185,6 +199,11 @@ export function AutonomousExploration() {
 
     setStarting(true);
     try {
+      const emulation = {};
+      if (devicePreset) emulation.device = devicePreset;
+      if (localeOverride.trim()) emulation.locale = localeOverride.trim();
+      if (timezoneOverride.trim()) emulation.timezone_id = timezoneOverride.trim();
+
       const config = {
         start_url: startUrl.trim(),
         max_depth: parseInt(maxDepth, 10),
@@ -193,7 +212,11 @@ export function AutonomousExploration() {
         execution_timeout: parseFloat(timeoutSecs),
         browser: browserType,
         headless: true,
+        accessibility: runAccessibility,
+        performance: runPerformance || budgetLcp !== '',
       };
+      if (Object.keys(emulation).length) config.emulation = emulation;
+      if (budgetLcp !== '') config.budget = { lcp_ms: Number(budgetLcp) };
 
       const result = await api.startExploration(config);
       showToast('Autonomous exploration started', 'success');
@@ -614,6 +637,37 @@ export function AutonomousExploration() {
                     </div>
                   </div>
 
+                  {(graphData.accessibility_summary || graphData.performance_summary || graphData.emulation) && (
+                    <div className="flex flex-wrap gap-2">
+                      {graphData.accessibility_summary && (
+                        <span
+                          className={`text-[11px] px-2.5 py-1 rounded-lg font-medium border ${
+                            graphData.accessibility_summary.total_violations
+                              ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                              : 'bg-green-50 dark:bg-green-950/40 border-green-200 dark:border-green-900 text-green-700 dark:text-green-300'
+                          }`}
+                        >
+                          A11y: {graphData.accessibility_summary.total_violations ?? 0} violation(s)
+                        </span>
+                      )}
+                      {graphData.performance_summary && (
+                        <span className="text-[11px] px-2.5 py-1 rounded-lg font-medium border bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900 text-sky-700 dark:text-sky-300">
+                          LCP avg: {Math.round(graphData.performance_summary.average_lcp_ms ?? 0)}ms
+                          {graphData.performance_summary.budget && (
+                            <span>
+                              {' '}· budget {graphData.performance_summary.budget.passed ? 'passed' : 'breached'}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {graphData.emulation?.locale && (
+                        <span className="text-[11px] px-2.5 py-1 rounded-lg font-medium border bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300">
+                          Locale: {graphData.emulation.locale}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-4">
                     <div className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-3">
                       Discovered Pages & Route Nodes
@@ -663,6 +717,21 @@ export function AutonomousExploration() {
                           Fingerprint: {selectedNode.state_fingerprint}
                         </div>
                       </div>
+
+                      {(selectedNode.accessibility || selectedNode.web_vitals) && (
+                        <div className="flex flex-wrap gap-2">
+                          {selectedNode.accessibility && (
+                            <span className="text-[11px] px-2.5 py-1 rounded-lg border bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 font-medium">
+                              Accessibility: {selectedNode.accessibility.violations?.length || 0} violation(s)
+                            </span>
+                          )}
+                          {selectedNode.web_vitals && (
+                            <span className="text-[11px] px-2.5 py-1 rounded-lg border bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900 text-sky-700 dark:text-sky-300 font-medium">
+                              LCP {Math.round(selectedNode.web_vitals.lcp_ms || 0)}ms · CLS {Number(selectedNode.web_vitals.cls || 0).toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {/* Forms Breakdown */}
                       <div>
@@ -1217,7 +1286,7 @@ export function AutonomousExploration() {
       {/* New Exploration Modal */}
       {showNewModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-800 pb-3">
               <h3 className="text-base font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
                 <Compass className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
@@ -1317,6 +1386,89 @@ export function AutonomousExploration() {
                   <option value="firefox">Firefox</option>
                   <option value="webkit">WebKit</option>
                 </select>
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-gray-200 dark:border-gray-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                  Context Emulation
+                </p>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                    Device Preset
+                  </label>
+                  <select
+                    value={devicePreset}
+                    onChange={(e) => setDevicePreset(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 text-sm"
+                  >
+                    <option value="">No device preset</option>
+                    {devicePresets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name} ({preset.viewport?.width}×{preset.viewport?.height})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                      Locale
+                    </label>
+                    <input
+                      type="text"
+                      value={localeOverride}
+                      onChange={(e) => setLocaleOverride(e.target.value)}
+                      placeholder="fr-FR"
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg bg-transparent text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                      Timezone
+                    </label>
+                    <input
+                      type="text"
+                      value={timezoneOverride}
+                      onChange={(e) => setTimezoneOverride(e.target.value)}
+                      placeholder="Europe/Paris"
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg bg-transparent text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-gray-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                  Quality Audits
+                </p>
+                <label className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 dark:bg-gray-800/60 text-xs text-gray-700 dark:text-gray-300">
+                  <span>Accessibility audits (axe-core)</span>
+                  <input
+                    type="checkbox"
+                    checked={runAccessibility}
+                    onChange={(e) => setRunAccessibility(e.target.checked)}
+                  />
+                </label>
+                <label className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 dark:bg-gray-800/60 text-xs text-gray-700 dark:text-gray-300">
+                  <span>Web Vitals collection</span>
+                  <input
+                    type="checkbox"
+                    checked={runPerformance}
+                    onChange={(e) => setRunPerformance(e.target.checked)}
+                  />
+                </label>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                    LCP Budget (ms, optional)
+                  </label>
+                  <input
+                    type="number"
+                    value={budgetLcp}
+                    onChange={(e) => setBudgetLcp(e.target.value)}
+                    placeholder="2500"
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg bg-transparent text-sm"
+                  />
+                </div>
               </div>
 
               {/* Safety notice */}

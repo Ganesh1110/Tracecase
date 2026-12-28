@@ -137,6 +137,9 @@ class ExplorationController:
                 transitions_discovered=len(graph.transitions),
                 forms_discovered=graph.total_forms,
                 finished_at=datetime.now().isoformat(),
+                accessibility_summary=graph.accessibility_summary,
+                performance_summary=graph.performance_summary,
+                emulation=graph.emulation,
                 db_path=db_path,
             )
 

@@ -9,10 +9,10 @@ from typing import Any
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
+from tracecase.devtools import DevToolsInspector
 from tracecase.streaming.input import dispatch_input_event
 from tracecase.streaming.models import (
     InputEvent,
-    ScreencastFrame,
     StreamSessionConfig,
     StreamSessionInfo,
     StreamSessionState,
@@ -46,6 +46,7 @@ class ManagedChromiumSession:
         self._screencast: CDPScreencastManager | None = None
         self._listeners: list[FrameCallback] = []
         self._lock = asyncio.Lock()
+        self.devtools = DevToolsInspector()
 
     @property
     def page(self) -> Page | None:
@@ -106,17 +107,28 @@ class ManagedChromiumSession:
                     args=launch_args,
                 )
 
-                self._context = await self._browser.new_context(
-                    viewport={
-                        "width": self.config.viewport_width,
-                        "height": self.config.viewport_height,
-                    },
-                    device_scale_factor=1,
-                    user_agent="Mozilla/5.0 Tracecase Embedded Studio (Chromium)",
-                )
+                default_ua = "Mozilla/5.0 Tracecase Embedded Studio (Chromium)"
+                if self.config.emulation is not None:
+                    context_kwargs = self.config.emulation.resolved_context_kwargs(
+                        default_viewport=(self.config.viewport_width, self.config.viewport_height),
+                        default_user_agent=default_ua,
+                    )
+                    context_kwargs.setdefault("device_scale_factor", 1)
+                else:
+                    context_kwargs = {
+                        "viewport": {
+                            "width": self.config.viewport_width,
+                            "height": self.config.viewport_height,
+                        },
+                        "device_scale_factor": 1,
+                        "user_agent": default_ua,
+                    }
+                self._context = await self._browser.new_context(**context_kwargs)
 
                 self._context.set_default_navigation_timeout(0)
                 self._page = await self._context.new_page()
+                self.devtools.attach(self._page, self._context)
+                self.devtools.attach_context()
 
                 # Navigate to initial URL if provided and not blank
                 target_url = self.config.url.strip() if self.config.url else "about:blank"
@@ -175,6 +187,11 @@ class ManagedChromiumSession:
             total_bytes_streamed=total_bytes,
             owner_id=self.config.owner_id,
             error=self.error,
+            emulation=(
+                self.config.emulation.model_dump(exclude_none=True)
+                if self.config.emulation is not None
+                else None
+            ),
         )
 
     async def handle_input(self, event: InputEvent) -> None:

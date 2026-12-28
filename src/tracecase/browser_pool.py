@@ -10,11 +10,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import Any, Literal, cast
+from typing import Any
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
-from tracecase.browser import BrowserType
+from tracecase.emulation import EmulationConfig, normalize_emulation
 
 logger = logging.getLogger("tracecase.browser_pool")
 
@@ -126,6 +126,8 @@ class BrowserPool:
         headless: bool = True,
         viewport: tuple[int, int] = (1280, 720),
         timeout: int = 30000,
+        emulation: EmulationConfig | dict[str, Any] | None = None,
+        context_options: dict[str, Any] | None = None,
     ) -> tuple[BrowserContext, Page]:
         """Create a fresh, completely isolated BrowserContext and Page on the managed browser.
 
@@ -142,9 +144,18 @@ class BrowserPool:
             browser = await self._get_or_create_browser(browser_type, headless)
 
         # Create isolated context and page
-        context = await browser.new_context(
-            viewport={"width": viewport[0], "height": viewport[1]},
-        )
+        normalized_emulation = normalize_emulation(emulation)
+        if normalized_emulation is not None:
+            context_kwargs = normalized_emulation.resolved_context_kwargs(
+                default_viewport=viewport
+            )
+        else:
+            context_kwargs = {
+                "viewport": {"width": viewport[0], "height": viewport[1]},
+            }
+        if context_options:
+            context_kwargs.update(context_options)
+        context = await browser.new_context(**context_kwargs)
         context.set_default_timeout(timeout)
         page = await context.new_page()
 

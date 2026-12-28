@@ -175,6 +175,20 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
                 conn.execute("ALTER TABLE execution_runs ADD COLUMN load_average REAL DEFAULT 0.0")
             if "artifact_size_bytes" not in cols:
                 conn.execute("ALTER TABLE execution_runs ADD COLUMN artifact_size_bytes INTEGER DEFAULT 0")
+            if "emulation_json" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN emulation_json TEXT")
+            if "web_vitals_json" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN web_vitals_json TEXT")
+            if "performance_budget_json" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN performance_budget_json TEXT")
+            if "accessibility_summary_json" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN accessibility_summary_json TEXT")
+            if "language_verification_json" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN language_verification_json TEXT")
+            if "devtools_json" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN devtools_json TEXT")
+            if "final_screenshot" not in cols:
+                conn.execute("ALTER TABLE execution_runs ADD COLUMN final_screenshot TEXT")
         except Exception:
             pass
 
@@ -310,6 +324,12 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
             cols = [row["name"] for row in cursor.fetchall()]
             if "assertions_json" not in cols:
                 conn.execute("ALTER TABLE execution_step_logs ADD COLUMN assertions_json TEXT DEFAULT '[]'")
+            if "accessibility_json" not in cols:
+                conn.execute("ALTER TABLE execution_step_logs ADD COLUMN accessibility_json TEXT")
+            if "performance_json" not in cols:
+                conn.execute("ALTER TABLE execution_step_logs ADD COLUMN performance_json TEXT")
+            if "performance_budget_json" not in cols:
+                conn.execute("ALTER TABLE execution_step_logs ADD COLUMN performance_budget_json TEXT")
         except Exception:
             pass
 
@@ -355,10 +375,31 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
                 forms_discovered INTEGER NOT NULL DEFAULT 0,
                 error_message TEXT,
                 config_json TEXT DEFAULT '{}',
+                accessibility_summary_json TEXT,
+                performance_summary_json TEXT,
+                emulation_json TEXT,
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
             )
             """
         )
+
+        try:
+            run_cols = [
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(exploration_runs)").fetchall()
+            ]
+            if "accessibility_summary_json" not in run_cols:
+                conn.execute(
+                    "ALTER TABLE exploration_runs ADD COLUMN accessibility_summary_json TEXT"
+                )
+            if "performance_summary_json" not in run_cols:
+                conn.execute(
+                    "ALTER TABLE exploration_runs ADD COLUMN performance_summary_json TEXT"
+                )
+            if "emulation_json" not in run_cols:
+                conn.execute("ALTER TABLE exploration_runs ADD COLUMN emulation_json TEXT")
+        except Exception:
+            pass
 
         conn.execute(
             """
@@ -375,11 +416,25 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
                 interactive_elements_json TEXT DEFAULT '[]',
                 links_json TEXT DEFAULT '[]',
                 screenshot_path TEXT,
+                accessibility_json TEXT,
+                web_vitals_json TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (exploration_id) REFERENCES exploration_runs(id) ON DELETE CASCADE
             )
             """
         )
+
+        try:
+            page_cols = [
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(exploration_pages)").fetchall()
+            ]
+            if "accessibility_json" not in page_cols:
+                conn.execute("ALTER TABLE exploration_pages ADD COLUMN accessibility_json TEXT")
+            if "web_vitals_json" not in page_cols:
+                conn.execute("ALTER TABLE exploration_pages ADD COLUMN web_vitals_json TEXT")
+        except Exception:
+            pass
 
         conn.execute(
             """
@@ -1537,6 +1592,13 @@ def update_execution_run_status(
     cpu_percent: float | None = None,
     load_average: float | None = None,
     artifact_size_bytes: int | None = None,
+    emulation: dict[str, Any] | None = None,
+    web_vitals: dict[str, Any] | None = None,
+    performance_budget: dict[str, Any] | None = None,
+    accessibility_summary: dict[str, Any] | None = None,
+    language_verification: dict[str, Any] | None = None,
+    devtools_snapshot: dict[str, Any] | None = None,
+    final_screenshot: str | None = None,
     db_path: Path | str | None = None,
 ) -> None:
     """Update execution run results."""
@@ -1618,6 +1680,27 @@ def update_execution_run_status(
         if artifact_size_bytes is not None:
             updates.append("artifact_size_bytes = ?")
             params.append(artifact_size_bytes)
+        if emulation is not None:
+            updates.append("emulation_json = ?")
+            params.append(json.dumps(emulation))
+        if web_vitals is not None:
+            updates.append("web_vitals_json = ?")
+            params.append(json.dumps(web_vitals))
+        if performance_budget is not None:
+            updates.append("performance_budget_json = ?")
+            params.append(json.dumps(performance_budget))
+        if accessibility_summary is not None:
+            updates.append("accessibility_summary_json = ?")
+            params.append(json.dumps(accessibility_summary))
+        if language_verification is not None:
+            updates.append("language_verification_json = ?")
+            params.append(json.dumps(language_verification))
+        if devtools_snapshot is not None:
+            updates.append("devtools_json = ?")
+            params.append(json.dumps(devtools_snapshot))
+        if final_screenshot is not None:
+            updates.append("final_screenshot = ?")
+            params.append(final_screenshot)
 
         params.append(execution_id)
         with conn:
@@ -1641,6 +1724,9 @@ def log_execution_step(
     screenshot_path: str | None = None,
     visual_diff: dict[str, Any] | None = None,
     assertions: list[dict[str, Any]] | None = None,
+    accessibility: dict[str, Any] | None = None,
+    performance: dict[str, Any] | None = None,
+    performance_budget: dict[str, Any] | None = None,
     db_path: Path | str | None = None,
 ) -> None:
     """Log individual step result into execution_step_logs."""
@@ -1648,6 +1734,9 @@ def log_execution_step(
     conn = get_connection(db_path)
     vdiff_json = json.dumps(visual_diff) if visual_diff else None
     asserts_json = json.dumps(assertions or [])
+    a11y_json = json.dumps(accessibility) if accessibility else None
+    perf_json = json.dumps(performance) if performance else None
+    budget_json = json.dumps(performance_budget) if performance_budget else None
     try:
         with conn:
             conn.execute(
@@ -1655,9 +1744,9 @@ def log_execution_step(
                 INSERT INTO execution_step_logs (
                     execution_id, step_number, action_type, status, duration_ms,
                     selector_used, healed_from, error, screenshot_path, visual_diff_json,
-                    assertions_json
+                    assertions_json, accessibility_json, performance_json, performance_budget_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     execution_id,
@@ -1671,6 +1760,9 @@ def log_execution_step(
                     screenshot_path,
                     vdiff_json,
                     asserts_json,
+                    a11y_json,
+                    perf_json,
+                    budget_json,
                 ),
             )
     finally:
@@ -1688,6 +1780,15 @@ def get_execution_run(execution_id: str, db_path: Path | str | None = None) -> d
         d = dict(row)
         d["logs"] = json.loads(d.get("logs_json") or "[]")
         d["retry_history"] = json.loads(d.get("retry_history_json") or "[]")
+        for key, json_key in (
+            ("emulation", "emulation_json"),
+            ("web_vitals", "web_vitals_json"),
+            ("performance_budget", "performance_budget_json"),
+            ("accessibility_summary", "accessibility_summary_json"),
+            ("language_verification", "language_verification_json"),
+            ("devtools", "devtools_json"),
+        ):
+            d[key] = json.loads(d.get(json_key) or "null")
         # Fetch step logs
         step_rows = conn.execute(
             """
@@ -1702,6 +1803,11 @@ def get_execution_run(execution_id: str, db_path: Path | str | None = None) -> d
             sd = dict(sr)
             sd["visual_diff"] = json.loads(sd.get("visual_diff_json") or "null")
             sd["assertions"] = json.loads(sd.get("assertions_json") or "[]")
+            sd["accessibility"] = json.loads(sd.get("accessibility_json") or "null")
+            sd["performance"] = json.loads(sd.get("performance_json") or "null")
+            sd["performance_budget"] = json.loads(
+                sd.get("performance_budget_json") or "null"
+            )
             steps.append(sd)
         d["step_logs"] = steps
 
@@ -2720,6 +2826,9 @@ def update_exploration_run_status(
     forms_discovered: int | None = None,
     finished_at: str | None = None,
     error_message: str | None = None,
+    accessibility_summary: dict[str, Any] | None = None,
+    performance_summary: dict[str, Any] | None = None,
+    emulation: dict[str, Any] | None = None,
     db_path: Path | str | None = None,
 ) -> None:
     """Update execution progress and completion status of an exploration run."""
@@ -2744,6 +2853,15 @@ def update_exploration_run_status(
         if error_message is not None:
             updates.append("error_message = ?")
             params.append(error_message)
+        if accessibility_summary is not None:
+            updates.append("accessibility_summary_json = ?")
+            params.append(json.dumps(accessibility_summary))
+        if performance_summary is not None:
+            updates.append("performance_summary_json = ?")
+            params.append(json.dumps(performance_summary))
+        if emulation is not None:
+            updates.append("emulation_json = ?")
+            params.append(json.dumps(emulation))
 
         params.append(exploration_id)
         sql = f"UPDATE exploration_runs SET {', '.join(updates)} WHERE id = ?"
@@ -2771,8 +2889,9 @@ def save_exploration_page(
                 INSERT OR REPLACE INTO exploration_pages (
                     id, exploration_id, url, normalized_url, title, depth,
                     state_fingerprint, status_code, forms_json,
-                    interactive_elements_json, links_json, screenshot_path, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    interactive_elements_json, links_json, screenshot_path,
+                    accessibility_json, web_vitals_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     node_id,
@@ -2787,6 +2906,12 @@ def save_exploration_page(
                     json.dumps(page_data.get("interactive_elements", [])),
                     json.dumps(page_data.get("links", [])),
                     page_data.get("screenshot_path"),
+                    json.dumps(page_data.get("accessibility"))
+                    if page_data.get("accessibility") is not None
+                    else None,
+                    json.dumps(page_data.get("web_vitals"))
+                    if page_data.get("web_vitals") is not None
+                    else None,
                     now,
                 ),
             )
@@ -2845,6 +2970,11 @@ def get_exploration_run(
         d = dict(row)
         d["allowed_origins"] = json.loads(d.get("allowed_origins_json") or "[]")
         d["config"] = json.loads(d.get("config_json") or "{}")
+        d["accessibility_summary"] = json.loads(
+            d.get("accessibility_summary_json") or "null"
+        )
+        d["performance_summary"] = json.loads(d.get("performance_summary_json") or "null")
+        d["emulation"] = json.loads(d.get("emulation_json") or "null")
         return d
     finally:
         conn.close()
@@ -2871,6 +3001,13 @@ def list_exploration_runs(
             d = dict(r)
             d["allowed_origins"] = json.loads(d.get("allowed_origins_json") or "[]")
             d["config"] = json.loads(d.get("config_json") or "{}")
+            d["accessibility_summary"] = json.loads(
+                d.get("accessibility_summary_json") or "null"
+            )
+            d["performance_summary"] = json.loads(
+                d.get("performance_summary_json") or "null"
+            )
+            d["emulation"] = json.loads(d.get("emulation_json") or "null")
             result.append(d)
         return result
     finally:
@@ -2900,6 +3037,8 @@ def get_exploration_graph(
             pd["forms"] = json.loads(pd.get("forms_json") or "[]")
             pd["interactive_elements"] = json.loads(pd.get("interactive_elements_json") or "[]")
             pd["links"] = json.loads(pd.get("links_json") or "[]")
+            pd["accessibility"] = json.loads(pd.get("accessibility_json") or "null")
+            pd["web_vitals"] = json.loads(pd.get("web_vitals_json") or "null")
             nodes[pd["normalized_url"]] = pd
 
         trans_rows = conn.execute(
@@ -2916,6 +3055,19 @@ def get_exploration_graph(
             "transitions": transitions,
             "total_pages": len(nodes),
             "total_transitions": len(transitions),
+            "accessibility_summary": json.loads(
+                run["accessibility_summary_json"] or "null"
+            )
+            if "accessibility_summary_json" in run.keys()
+            else None,
+            "performance_summary": json.loads(
+                run["performance_summary_json"] or "null"
+            )
+            if "performance_summary_json" in run.keys()
+            else None,
+            "emulation": json.loads(run["emulation_json"] or "null")
+            if "emulation_json" in run.keys()
+            else None,
         }
     finally:
         conn.close()

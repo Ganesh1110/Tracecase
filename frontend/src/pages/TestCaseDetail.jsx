@@ -69,6 +69,7 @@ export function TestCaseDetail() {
   // Replay Options Modal
   const [showReplayModal, setShowReplayModal] = useState(false);
   const [flakinessStats, setFlakinessStats] = useState(null);
+  const [devicePresets, setDevicePresets] = useState([]);
   const [replayOptions, setReplayOptions] = useState({
     browser: "chromium",
     headed: false,
@@ -77,6 +78,22 @@ export function TestCaseDetail() {
     visual_diff: false,
     diff_threshold: 0.1,
     retries: 2,
+    device: "",
+    latitude: "",
+    longitude: "",
+    timezone_id: "",
+    locale: "",
+    accept_language: "",
+    user_agent: "",
+    accessibility: false,
+    a11y_fail: false,
+    performance: false,
+    budget_lcp: "",
+    budget_cls: "",
+    budget_fail: false,
+    devtools: false,
+    verify_language: false,
+    expected_locale_text: "",
   });
 
   // AI Features State
@@ -110,6 +127,13 @@ export function TestCaseDetail() {
   useEffect(() => {
     loadDetails();
   }, [id]);
+
+  useEffect(() => {
+    api
+      .getDevicePresets()
+      .then((res) => setDevicePresets(res.device_presets || []))
+      .catch(() => {});
+  }, []);
 
   const handleSuggestAssertions = async () => {
     try {
@@ -206,7 +230,14 @@ export function TestCaseDetail() {
   const handleRunTest = async () => {
     try {
       showToast("Launching test execution...", "info");
-      const run = await api.startExecution({
+      if (
+        (replayOptions.latitude !== "" && replayOptions.longitude === "") ||
+        (replayOptions.latitude === "" && replayOptions.longitude !== "")
+      ) {
+        showToast("Provide both latitude and longitude for geolocation", "error");
+        return;
+      }
+      const payload = {
         testcase_id: id,
         browser: replayOptions.browser,
         headed: replayOptions.headed,
@@ -214,7 +245,27 @@ export function TestCaseDetail() {
         assertions: replayOptions.assertions,
         visual_diff: replayOptions.visual_diff,
         diff_threshold: replayOptions.diff_threshold,
-      });
+        retries: replayOptions.retries,
+        accessibility: replayOptions.accessibility,
+        a11y_fail: replayOptions.a11y_fail,
+        performance: replayOptions.performance,
+        budget_fail: replayOptions.budget_fail,
+        devtools: replayOptions.devtools,
+        verify_language: replayOptions.verify_language,
+      };
+      if (replayOptions.device) payload.device = replayOptions.device;
+      if (replayOptions.timezone_id.trim()) payload.timezone_id = replayOptions.timezone_id.trim();
+      if (replayOptions.locale.trim()) payload.locale = replayOptions.locale.trim();
+      if (replayOptions.accept_language.trim()) payload.accept_language = replayOptions.accept_language.trim();
+      if (replayOptions.user_agent.trim()) payload.user_agent = replayOptions.user_agent.trim();
+      if (replayOptions.latitude !== "") payload.latitude = Number(replayOptions.latitude);
+      if (replayOptions.longitude !== "") payload.longitude = Number(replayOptions.longitude);
+      if (replayOptions.expected_locale_text.trim()) payload.expected_locale_text = replayOptions.expected_locale_text.trim();
+      const budget = {};
+      if (replayOptions.budget_lcp !== "") budget.lcp_ms = Number(replayOptions.budget_lcp);
+      if (replayOptions.budget_cls !== "") budget.cls = Number(replayOptions.budget_cls);
+      if (Object.keys(budget).length) payload.budget = budget;
+      const run = await api.startExecution(payload);
       showToast("Execution launched!", "success");
       setShowReplayModal(false);
       navigate(`/executions?id=${run.id}`);
@@ -1437,7 +1488,7 @@ export function TestCaseDetail() {
       {/* Replay Execution Options Modal */}
       {showReplayModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Sliders className="w-5 h-5 text-emerald-500" />
@@ -1583,6 +1634,186 @@ export function TestCaseDetail() {
                   }
                   className="rounded text-brand-600 focus:ring-brand-500"
                 />
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Context Emulation
+                </p>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Device Preset
+                  </label>
+                  <select
+                    value={replayOptions.device}
+                    onChange={(e) =>
+                      setReplayOptions((prev) => ({ ...prev, device: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                  >
+                    <option value="">No device preset</option>
+                    {devicePresets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name} ({preset.viewport?.width}×{preset.viewport?.height})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Timezone
+                    </label>
+                    <input
+                      type="text"
+                      value={replayOptions.timezone_id}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, timezone_id: e.target.value }))
+                      }
+                      placeholder="Europe/Paris"
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Locale
+                    </label>
+                    <input
+                      type="text"
+                      value={replayOptions.locale}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, locale: e.target.value }))
+                      }
+                      placeholder="fr-FR"
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Latitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={replayOptions.latitude}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, latitude: e.target.value }))
+                      }
+                      placeholder="35.6762"
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Longitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={replayOptions.longitude}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, longitude: e.target.value }))
+                      }
+                      placeholder="139.6503"
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Accept-Language
+                  </label>
+                  <input
+                    type="text"
+                    value={replayOptions.accept_language}
+                    onChange={(e) =>
+                      setReplayOptions((prev) => ({ ...prev, accept_language: e.target.value }))
+                    }
+                    placeholder="fr-FR,fr;q=0.9"
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Quality Audits
+                </p>
+                {[
+                  ["accessibility", "Accessibility audit (axe-core)"],
+                  ["a11y_fail", "Fail on accessibility violations"],
+                  ["performance", "Web Vitals collection"],
+                  ["budget_fail", "Fail on budget breach"],
+                  ["devtools", "Capture DevTools snapshot"],
+                  ["verify_language", "Verify page language"],
+                ].map(([key, label]) => (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/50"
+                  >
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {label}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={replayOptions[key]}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                      className="rounded text-brand-600 focus:ring-brand-500"
+                    />
+                  </div>
+                ))}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      LCP Budget (ms)
+                    </label>
+                    <input
+                      type="number"
+                      value={replayOptions.budget_lcp}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, budget_lcp: e.target.value }))
+                      }
+                      placeholder="2500"
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      CLS Budget
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={replayOptions.budget_cls}
+                      onChange={(e) =>
+                        setReplayOptions((prev) => ({ ...prev, budget_cls: e.target.value }))
+                      }
+                      placeholder="0.1"
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Expected Localized Text
+                  </label>
+                  <input
+                    type="text"
+                    value={replayOptions.expected_locale_text}
+                    onChange={(e) =>
+                      setReplayOptions((prev) => ({
+                        ...prev,
+                        expected_locale_text: e.target.value,
+                      }))
+                    }
+                    placeholder="Bonjour"
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                  />
+                </div>
               </div>
             </div>
 

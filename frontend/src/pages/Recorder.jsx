@@ -96,6 +96,13 @@ export function Recorder() {
   const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [hasMountedApp, setHasMountedApp] = useState(false);
   const [discoveredBrowsers, setDiscoveredBrowsers] = useState([]);
+  const [devicePresets, setDevicePresets] = useState([]);
+  const [selectedDevicePreset, setSelectedDevicePreset] = useState("");
+  const [geoLatitude, setGeoLatitude] = useState("");
+  const [geoLongitude, setGeoLongitude] = useState("");
+  const [timezoneId, setTimezoneId] = useState("");
+  const [localeOverride, setLocaleOverride] = useState("");
+  const [acceptLanguage, setAcceptLanguage] = useState("");
 
   const isPreparingEngineRef = useRef(false);
   useEffect(() => {
@@ -252,6 +259,9 @@ export function Recorder() {
       .then((data) => {
         if (data?.browsers) {
           setDiscoveredBrowsers(data.browsers);
+        }
+        if (data?.mobile_emulation_presets) {
+          setDevicePresets(data.mobile_emulation_presets);
         }
       })
       .catch(() => {});
@@ -929,6 +939,16 @@ export function Recorder() {
       setTimeout(() => setPrepStage((s) => Math.max(s, 2)), 600);
       setTimeout(() => setPrepStage((s) => Math.max(s, 3)), 1400);
 
+      const emulationPayload = {};
+      if (selectedDevicePreset) emulationPayload.device = selectedDevicePreset;
+      if (geoLatitude !== "" && geoLongitude !== "") {
+        emulationPayload.latitude = Number(geoLatitude);
+        emulationPayload.longitude = Number(geoLongitude);
+      }
+      if (timezoneId.trim()) emulationPayload.timezone_id = timezoneId.trim();
+      if (localeOverride.trim()) emulationPayload.locale = localeOverride.trim();
+      if (acceptLanguage.trim()) emulationPayload.accept_language = acceptLanguage.trim();
+
       const session = await api.startRecording({
         url: finalUrl,
         name: testcaseName.trim() || undefined,
@@ -937,6 +957,7 @@ export function Recorder() {
         timeout: stepTimeoutMs || 0,
         project_id: selectedProjectId || "default_project",
         embedded: true,
+        ...emulationPayload,
       });
 
       setStatus(session);
@@ -2423,6 +2444,107 @@ export function Recorder() {
                   <span className="font-mono font-bold text-xs w-24 text-right">
                     {stepTimeoutMs === 0 ? "No Timeout (∞)" : `${(stepTimeoutMs / 1000).toFixed(0)}s`}
                   </span>
+                </div>
+              </div>
+
+              {/* Context Emulation: Device, Geolocation, Timezone & Locale */}
+              <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                <div>
+                  <label className="block text-slate-500 font-bold mb-1.5 uppercase tracking-wider text-[10px]">
+                    Device Emulation
+                  </label>
+                  <select
+                    value={selectedDevicePreset}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedDevicePreset(id);
+                      const preset = devicePresets.find((item) => item.id === id);
+                      if (preset?.viewport) {
+                        setViewportDims(preset.viewport);
+                        setDeviceMode(preset.category === "tablet" || preset.category === "mobile" ? "mobile" : "desktop");
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:border-brand-500 cursor-pointer"
+                  >
+                    <option value="">No device preset</option>
+                    {devicePresets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name} ({preset.viewport?.width}×{preset.viewport?.height})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-slate-500 font-bold mb-1 uppercase tracking-wider text-[10px]">
+                      Latitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={geoLatitude}
+                      onChange={(e) => setGeoLatitude(e.target.value)}
+                      placeholder="35.6762"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-brand-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 font-bold mb-1 uppercase tracking-wider text-[10px]">
+                      Longitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={geoLongitude}
+                      onChange={(e) => setGeoLongitude(e.target.value)}
+                      placeholder="139.6503"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-brand-500"
+                    />
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-400 -mt-1">
+                  Provide both latitude and longitude to grant geolocation.
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-slate-500 font-bold mb-1 uppercase tracking-wider text-[10px]">
+                      Timezone
+                    </label>
+                    <input
+                      type="text"
+                      value={timezoneId}
+                      onChange={(e) => setTimezoneId(e.target.value)}
+                      placeholder="Asia/Tokyo"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-brand-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 font-bold mb-1 uppercase tracking-wider text-[10px]">
+                      Locale
+                    </label>
+                    <input
+                      type="text"
+                      value={localeOverride}
+                      onChange={(e) => setLocaleOverride(e.target.value)}
+                      placeholder="fr-FR"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-brand-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-500 font-bold mb-1.5 uppercase tracking-wider text-[10px]">
+                    Accept-Language Header
+                  </label>
+                  <input
+                    type="text"
+                    value={acceptLanguage}
+                    onChange={(e) => setAcceptLanguage(e.target.value)}
+                    placeholder="fr-FR,fr;q=0.9,en;q=0.8"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-brand-500"
+                  />
                 </div>
               </div>
 

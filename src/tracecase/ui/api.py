@@ -165,6 +165,30 @@ class RecordRequest(BaseModel):
     timeout: int = Field(default=0, description="Action timeout in milliseconds (0 for unlimited)")
     project_id: str = Field(default="default_project", description="Target project ID")
     embedded: bool = Field(default=True, description="Run headless embedded in Studio UI with CDP screencast")
+    device: str | None = Field(default=None, description="Device emulation preset ID")
+    latitude: float | None = Field(default=None, description="Geolocation latitude")
+    longitude: float | None = Field(default=None, description="Geolocation longitude")
+    timezone_id: str | None = Field(default=None, description="IANA timezone ID")
+    locale: str | None = Field(default=None, description="Browser locale")
+    accept_language: str | None = Field(default=None, description="Accept-Language header")
+    user_agent: str | None = Field(default=None, description="User agent override")
+    emulation: dict[str, Any] | None = Field(default=None, description="Nested emulation config")
+
+    def emulation_payload(self) -> dict[str, Any] | None:
+        payload: dict[str, Any] = dict(self.emulation or {})
+        for key in (
+            "device",
+            "latitude",
+            "longitude",
+            "timezone_id",
+            "locale",
+            "accept_language",
+            "user_agent",
+        ):
+            value = getattr(self, key)
+            if value is not None:
+                payload[key] = value
+        return payload or None
 
 
 class TestCaseUpdateRequest(BaseModel):
@@ -200,6 +224,41 @@ class ReplayRequest(BaseModel):
     diff_threshold: float = Field(default=0.1, description="Visual diff tolerance percentage")
     concurrency: int = Field(default=2, ge=1, le=8, description="Parallel worker count for batch/suite execution")
     retries: int = Field(default=2, ge=0, le=3, description="Number of retry attempts on failure (0 to 3)")
+    device: str | None = Field(default=None, description="Device emulation preset ID")
+    latitude: float | None = Field(default=None, description="Geolocation latitude")
+    longitude: float | None = Field(default=None, description="Geolocation longitude")
+    timezone_id: str | None = Field(default=None, description="IANA timezone ID")
+    locale: str | None = Field(default=None, description="Browser locale")
+    accept_language: str | None = Field(default=None, description="Accept-Language header")
+    user_agent: str | None = Field(default=None, description="User agent override")
+    emulation: dict[str, Any] | None = Field(default=None, description="Nested emulation config")
+    accessibility: bool = Field(default=False, description="Run axe-core accessibility audits")
+    a11y_fail: bool = Field(default=False, description="Fail on accessibility violations")
+    a11y_severity_filter: list[str] | None = Field(default=None, description="Impact severities to include")
+    a11y_min_severity: str | None = Field(default=None, description="Minimum impact severity")
+    a11y_tags: list[str] | None = Field(default=None, description="WCAG tags to run")
+    performance: bool = Field(default=False, description="Collect Web Vitals")
+    budget: dict[str, Any] | None = Field(default=None, description="Performance budget thresholds")
+    budget_fail: bool = Field(default=False, description="Fail when a performance budget is breached")
+    devtools: bool = Field(default=False, description="Capture DevTools inspector snapshot")
+    verify_language: bool = Field(default=False, description="Verify language/locale state")
+    expected_locale_text: str | None = Field(default=None, description="Expected localized text")
+
+    def emulation_payload(self) -> dict[str, Any] | None:
+        payload: dict[str, Any] = dict(self.emulation or {})
+        for key in (
+            "device",
+            "latitude",
+            "longitude",
+            "timezone_id",
+            "locale",
+            "accept_language",
+            "user_agent",
+        ):
+            value = getattr(self, key)
+            if value is not None:
+                payload[key] = value
+        return payload or None
 
 
 class BatchExecutionRequest(BaseModel):
@@ -891,6 +950,18 @@ async def start_new_execution(req: ReplayRequest) -> dict[str, Any]:
             visual_diff=req.visual_diff,
             diff_threshold=req.diff_threshold,
             retries=req.retries,
+            emulation=req.emulation_payload(),
+            accessibility=req.accessibility,
+            a11y_severity_filter=req.a11y_severity_filter,
+            a11y_min_severity=req.a11y_min_severity,
+            a11y_tags=req.a11y_tags,
+            accessibility_fail=req.a11y_fail,
+            performance=req.performance or req.budget is not None,
+            budget=req.budget,
+            budget_fail=req.budget_fail,
+            devtools=req.devtools,
+            verify_language=req.verify_language,
+            expected_locale_text=req.expected_locale_text,
         )
         return run
     except FileNotFoundError as exc:
@@ -922,6 +993,18 @@ async def run_replay(req: ReplayRequest) -> dict[str, Any]:
             assertions_enabled=req.assertions,
             visual_diff=req.visual_diff,
             diff_threshold=req.diff_threshold,
+            emulation=req.emulation_payload(),
+            accessibility=req.accessibility,
+            a11y_severity_filter=req.a11y_severity_filter,
+            a11y_min_severity=req.a11y_min_severity,
+            a11y_tags=req.a11y_tags,
+            accessibility_fail=req.a11y_fail,
+            performance=req.performance or req.budget is not None,
+            budget=req.budget,
+            budget_fail=req.budget_fail,
+            devtools=req.devtools,
+            verify_language=req.verify_language,
+            expected_locale_text=req.expected_locale_text,
         )
         return result.model_dump(mode="json")
     except FileNotFoundError as exc:
@@ -986,6 +1069,7 @@ async def start_recording(req: RecordRequest) -> dict[str, Any]:
             timeout=req.timeout,
             project_id=req.project_id,
             embedded=req.embedded,
+            emulation=req.emulation_payload(),
         )
         return session
     except RuntimeError as exc:
@@ -3689,6 +3773,145 @@ async def get_available_devices_endpoint() -> dict[str, Any]:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Device discovery error: {exc}",
+        ) from exc
+
+
+@router.get("/devices/presets")
+async def get_device_presets_endpoint() -> dict[str, Any]:
+    """Return shared device emulation presets and responsive breakpoints."""
+    from tracecase.device_presets import get_responsive_breakpoints
+    from tracecase.ui.devices import get_mobile_emulation_presets
+
+    return {
+        "device_presets": get_mobile_emulation_presets(),
+        "responsive_breakpoints": get_responsive_breakpoints(),
+    }
+
+
+@router.get("/locales/matrix")
+async def get_locale_matrix_endpoint() -> dict[str, Any]:
+    """Return the built-in localization testing matrix."""
+    from tracecase.localization import get_default_locale_matrix
+
+    return {
+        "locales": [profile.model_dump(mode="json") for profile in get_default_locale_matrix()]
+    }
+
+
+class LocaleExecutionRequest(BaseModel):
+    locales: list[str] | None = Field(default=None, description="Locale identifiers or Accept-Language values")
+    expected_text: str | None = Field(default=None, description="Expected localized text")
+    device: str | None = Field(default=None, description="Device emulation preset ID")
+    accessibility: bool = Field(default=False, description="Run accessibility audits")
+    performance: bool = Field(default=False, description="Collect Web Vitals")
+    budget: dict[str, Any] | None = Field(default=None, description="Performance budget")
+    headed: bool = Field(default=False, description="Show browser window")
+    heal: bool = Field(default=True, description="Enable selector self-healing")
+
+
+@router.post("/testcases/{identifier}/locales")
+async def run_locale_matrix_endpoint(
+    identifier: str, req: LocaleExecutionRequest | None = None
+) -> dict[str, Any]:
+    """Run a test case across a locale matrix and return per-locale outcomes."""
+    from tracecase.localization import run_locale_matrix
+
+    req = req or LocaleExecutionRequest()
+    try:
+        tc_file, testcase = resolve_testcase_file(identifier)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    output_dir = (
+        tc_file.parent
+        / "locale_runs"
+        / f"locale_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    )
+    try:
+        result = await run_locale_matrix(
+            testcase,
+            req.locales,
+            output_dir=output_dir,
+            headless=not req.headed,
+            heal=req.heal,
+            accessibility=req.accessibility,
+            performance=req.performance,
+            budget=req.budget,
+            expected_text=req.expected_text,
+            device=req.device,
+        )
+        return result.model_dump(mode="json")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Locale matrix execution failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+        ) from exc
+
+
+@router.post("/testcases/{identifier}/accessibility")
+async def run_accessibility_audit_endpoint(
+    identifier: str, req: ReplayRequest | None = None
+) -> dict[str, Any]:
+    """Run axe-core accessibility audits on a recorded test case."""
+    req = req or ReplayRequest()
+    try:
+        result = await execute_replay(
+            identifier=identifier,
+            browser_type=req.browser,
+            headed=req.headed,
+            heal=req.heal,
+            assertions_enabled=req.assertions,
+            emulation=req.emulation_payload(),
+            accessibility=True,
+            a11y_severity_filter=req.a11y_severity_filter,
+            a11y_min_severity=req.a11y_min_severity,
+            a11y_tags=req.a11y_tags,
+            accessibility_fail=req.a11y_fail,
+            devtools=True,
+            capture_final_screenshot=True,
+        )
+        return result.model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Accessibility audit failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+        ) from exc
+
+
+@router.post("/testcases/{identifier}/performance")
+async def run_performance_audit_endpoint(
+    identifier: str, req: ReplayRequest | None = None
+) -> dict[str, Any]:
+    """Collect Web Vitals and evaluate performance budgets for a recorded test case."""
+    req = req or ReplayRequest()
+    try:
+        result = await execute_replay(
+            identifier=identifier,
+            browser_type=req.browser,
+            headed=req.headed,
+            heal=req.heal,
+            assertions_enabled=req.assertions,
+            emulation=req.emulation_payload(),
+            performance=True,
+            budget=req.budget,
+            budget_fail=req.budget_fail,
+            devtools=req.devtools,
+        )
+        return result.model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Performance audit failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
         ) from exc
 
 

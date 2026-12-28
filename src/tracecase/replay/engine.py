@@ -11,8 +11,23 @@ from typing import TYPE_CHECKING, Any, cast
 
 from playwright.async_api import Error as PlaywrightError
 
+from tracecase.accessibility import (
+    AccessibilityAudit,
+    AxeCoreRunner,
+    summarize_audits,
+)
 from tracecase.browser import BrowserManager, BrowserType
+from tracecase.devtools import DevToolsInspector
+from tracecase.emulation import EmulationConfig, normalize_emulation
+from tracecase.localization import LanguageVerificationResult, verify_language_switch
 from tracecase.models import Step, TestCase
+from tracecase.performance import (
+    PerformanceBudget,
+    PerformanceBudgetResult,
+    PerformanceCollector,
+    WebVitalsMetrics,
+    evaluate_budget,
+)
 from tracecase.replay.assertions import derive_assertions, evaluate_assertions
 from tracecase.replay.har import install_har_routes
 from tracecase.replay.healing import resolve_element
@@ -21,6 +36,7 @@ from tracecase.replay.visual import compare_images
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Locator, Page
+
     from tracecase.browser_pool import BrowserPool
 
 
@@ -44,6 +60,21 @@ class ReplayEngine:
         testcase_dir: Path | None = None,
         step_callback: Any = None,
         browser_pool: BrowserPool | None = None,
+        emulation: EmulationConfig | dict[str, Any] | None = None,
+        accessibility: bool = False,
+        a11y_severity_filter: list[str] | None = None,
+        a11y_min_severity: str | None = None,
+        a11y_tags: list[str] | None = None,
+        accessibility_fail: bool = False,
+        performance: bool = False,
+        budget: PerformanceBudget | dict[str, Any] | None = None,
+        budget_fail: bool = False,
+        devtools: bool = False,
+        verify_language: bool = False,
+        previous_language_signature: str | None = None,
+        expected_locale_text: str | None = None,
+        language_fail: bool = True,
+        capture_final_screenshot: bool = False,
     ) -> None:
         self.testcase = testcase
         self.browser_type = browser_type or testcase.browser
@@ -59,6 +90,33 @@ class ReplayEngine:
         self.testcase_dir = Path(testcase_dir) if testcase_dir is not None else None
         self.step_callback = step_callback
         self.browser_pool = browser_pool
+
+        base_emulation = normalize_emulation(getattr(testcase, "emulation", None))
+        override_emulation = normalize_emulation(emulation)
+        if base_emulation is not None and override_emulation is not None:
+            self.emulation: EmulationConfig | None = base_emulation.merge(override_emulation)
+        else:
+            self.emulation = base_emulation or override_emulation
+
+        self.accessibility = accessibility
+        self.a11y_severity_filter = list(a11y_severity_filter or []) or None
+        self.a11y_min_severity = a11y_min_severity
+        self.a11y_tags = list(a11y_tags or []) or None
+        self.accessibility_fail = accessibility_fail
+        self.a11y_runner = AxeCoreRunner()
+
+        self.performance = performance
+        if isinstance(budget, dict):
+            budget = PerformanceBudget.model_validate(budget)
+        self.budget = budget
+        self.budget_fail = budget_fail
+
+        self.devtools_enabled = devtools
+        self.verify_language = verify_language
+        self.previous_language_signature = previous_language_signature
+        self.expected_locale_text = expected_locale_text
+        self.language_fail = language_fail
+        self.capture_final_screenshot = capture_final_screenshot
 
     async def run(self) -> ReplayResult:
         mono_start = time.monotonic()
@@ -85,27 +143,37 @@ class ReplayEngine:
         execution_duration_ms = 0.0
         teardown_ms = 0.0
 
+        performance_collector = (
+            PerformanceCollector(self.budget) if self.performance else None
+        )
+        inspector = DevToolsInspector() if self.devtools_enabled else None
+        accessibility_audits: list[AccessibilityAudit] = []
+        run_metrics: WebVitalsMetrics | None = None
+        language_verification: LanguageVerificationResult | None = None
+        final_screenshot: str | None = None
+        devtools_snapshot: dict[str, Any] | None = None
+
         try:
             t0 = time.monotonic()
+            testcase_viewport = (
+                self.testcase.viewport.get("width", 1280),
+                self.testcase.viewport.get("height", 720),
+            )
             if self.browser_pool is not None:
                 context, page = await self.browser_pool.acquire_context(
                     browser_type=cast(BrowserType, self.browser_type),
                     headless=self.headless,
-                    viewport=(
-                        self.testcase.viewport.get("width", 1280),
-                        self.testcase.viewport.get("height", 720),
-                    ),
+                    viewport=testcase_viewport,
                     timeout=self.timeout,
+                    emulation=self.emulation,
                 )
             else:
                 manager = BrowserManager(
                     browser_type=cast(BrowserType, self.browser_type),
                     headless=self.headless,
-                    viewport=(
-                        self.testcase.viewport.get("width", 1280),
-                        self.testcase.viewport.get("height", 720),
-                    ),
+                    viewport=testcase_viewport,
                     timeout=self.timeout,
+                    emulation=self.emulation,
                 )
                 page = await manager.start()
                 context = manager.context
@@ -122,15 +190,37 @@ class ReplayEngine:
             _attach_page_listeners(page)
             context.on("page", _attach_page_listeners)
 
+            if performance_collector is not None:
+                await performance_collector.attach(context)
+                await performance_collector.attach_page(page)
+            if inspector is not None:
+                inspector.attach(page, context)
+                inspector.attach_context()
+
             if self.har is not None:
                 await install_har_routes(context, self.har)
 
             t_exec_start = time.monotonic()
             await page.goto(self.testcase.start_url, wait_until="domcontentloaded")
 
+            if performance_collector is not None:
+                with contextlib.suppress(Exception):
+                    run_metrics = await performance_collector.collect(page)
+
             for step in self.testcase.steps:
-                result = await self._run_step(context, step, assertions, responses, errors)
+                result = await self._run_step(
+                    context,
+                    step,
+                    assertions,
+                    responses,
+                    errors,
+                    performance_collector=performance_collector,
+                )
                 step_results.append(result)
+                if result.web_vitals is not None:
+                    run_metrics = result.web_vitals
+                if result.accessibility is not None:
+                    accessibility_audits.append(result.accessibility)
                 if self.step_callback:
                     try:
                         cb_res = self.step_callback(result, step.number, len(self.testcase.steps))
@@ -139,6 +229,52 @@ class ReplayEngine:
                     except Exception:
                         pass
             execution_duration_ms = round((time.monotonic() - t_exec_start) * 1000.0, 2)
+
+            if page is not None and not page.is_closed():
+                if self.capture_final_screenshot and self.output_dir is not None:
+                    locale_suffix = (
+                        self.emulation.locale.replace("/", "_")
+                        if self.emulation is not None and self.emulation.locale
+                        else "default"
+                    )
+                    final_path = self.output_dir / f"final_{locale_suffix}.png"
+                    final_path.parent.mkdir(parents=True, exist_ok=True)
+                    with contextlib.suppress(Exception):
+                        await page.screenshot(path=final_path, full_page=True)
+                        final_screenshot = str(final_path.relative_to(self.output_dir))
+
+                if self.verify_language:
+                    expected_locale = (
+                        self.emulation.locale
+                        if self.emulation is not None and self.emulation.locale
+                        else "en-US"
+                    )
+                    with contextlib.suppress(Exception):
+                        language_verification = await verify_language_switch(
+                            page,
+                            expected_locale,
+                            expected_text=self.expected_locale_text,
+                            previous_signature=self.previous_language_signature,
+                        )
+
+                if performance_collector is not None:
+                    with contextlib.suppress(Exception):
+                        run_metrics = await performance_collector.collect(page)
+
+                if self.accessibility and not accessibility_audits:
+                    with contextlib.suppress(Exception):
+                        final_audit = await self._audit_page(page, step_number=None)
+                        accessibility_audits.append(final_audit)
+
+                if inspector is not None:
+                    with contextlib.suppress(Exception):
+                        devtools_snapshot = await inspector.snapshot(include_html=False)
+                        if self.output_dir is not None:
+                            import json
+
+                            (self.output_dir / "devtools.json").write_text(
+                                json.dumps(devtools_snapshot, indent=2), encoding="utf-8"
+                            )
         except Exception as exc:
             step_results.append(StepResult(number=0, status="error", error=str(exc)))
         finally:
@@ -155,6 +291,28 @@ class ReplayEngine:
         total_duration_ms = round((time.monotonic() - mono_start) * 1000.0, 2)
         errored = any(result.status == "error" for result in step_results)
         failed = any(result.status == "failed" for result in step_results)
+
+        budget_result: PerformanceBudgetResult | None = None
+        if self.budget is not None and run_metrics is not None:
+            budget_result = evaluate_budget(run_metrics, self.budget)
+            if self.budget_fail and not budget_result.passed:
+                failed = True
+
+        accessibility_summary = (
+            summarize_audits(accessibility_audits)
+            if self.accessibility and accessibility_audits
+            else None
+        )
+        if self.accessibility_fail and any(audit.violations for audit in accessibility_audits):
+            failed = True
+
+        if (
+            self.verify_language
+            and self.language_fail
+            and language_verification is not None
+            and not language_verification.matched
+        ):
+            failed = True
 
         status: ReplayStatus
         exit_code: int
@@ -181,6 +339,31 @@ class ReplayEngine:
             execution_duration_ms=execution_duration_ms,
             teardown_ms=teardown_ms,
             total_duration_ms=total_duration_ms,
+            web_vitals=run_metrics,
+            performance_budget=budget_result,
+            accessibility_summary=accessibility_summary,
+            language_verification=language_verification,
+            final_screenshot=final_screenshot,
+            devtools_snapshot=devtools_snapshot,
+            emulation=self.emulation.summarize() if self.emulation is not None else None,
+            locale=self.emulation.locale if self.emulation is not None else None,
+        )
+
+    async def _audit_page(
+        self, page: Page, *, step_number: int | None
+    ) -> AccessibilityAudit:
+        locale = (
+            self.emulation.locale
+            if self.emulation is not None and self.emulation.locale
+            else None
+        )
+        return await self.a11y_runner.audit(
+            page,
+            step_number=step_number,
+            locale=locale,
+            severities=self.a11y_severity_filter,
+            min_severity=self.a11y_min_severity,
+            tags=self.a11y_tags,
         )
 
     async def _get_target_page(self, context: BrowserContext, page_id: int | None) -> Page:
@@ -202,6 +385,8 @@ class ReplayEngine:
         assertions: list[Any],
         responses: list[tuple[str, int]],
         errors: list[str],
+        *,
+        performance_collector: PerformanceCollector | None = None,
     ) -> StepResult:
         started = time.monotonic()
         page = await self._get_target_page(context, step.page_id)
@@ -275,6 +460,19 @@ class ReplayEngine:
                         if await page.locator(target).first.is_visible():
                             visible_targets.add(target)
 
+        step_vitals: WebVitalsMetrics | None = None
+        step_budget: PerformanceBudgetResult | None = None
+        if performance_collector is not None:
+            with contextlib.suppress(Exception):
+                step_vitals = await performance_collector.collect(page, step_number=step.number)
+                if self.budget is not None:
+                    step_budget = evaluate_budget(step_vitals, self.budget)
+
+        step_audit: AccessibilityAudit | None = None
+        if self.accessibility and error is None:
+            with contextlib.suppress(Exception):
+                step_audit = await self._audit_page(page, step_number=step.number)
+
         assertion_results = evaluate_assertions(
             step,
             step_assertions,
@@ -285,6 +483,10 @@ class ReplayEngine:
             page_text=page_text,
         )
         failed = any(not result.passed for result in assertion_results)
+        if self.budget_fail and step_budget is not None and not step_budget.passed:
+            failed = True
+        if self.accessibility_fail and step_audit is not None and step_audit.violations:
+            failed = True
 
         candidate_screenshot = await self._screenshot(page, step)
         visual_diff_result = None
@@ -324,6 +526,9 @@ class ReplayEngine:
             assertions=assertion_results,
             screenshot=candidate_screenshot,
             visual_diff=visual_diff_result,
+            web_vitals=step_vitals,
+            performance_budget=step_budget,
+            accessibility=step_audit,
             error=error,
             duration_ms=(time.monotonic() - started) * 1000,
         )

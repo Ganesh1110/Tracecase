@@ -58,6 +58,37 @@ def validate_url(url: str) -> str:
     return url
 
 
+def _build_emulation_override(
+    *,
+    device: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    timezone_id: str | None = None,
+    locale: str | None = None,
+    accept_language: str | None = None,
+    user_agent: str | None = None,
+) -> dict[str, object] | None:
+    """Collect explicitly provided emulation flags into a config dict."""
+    raw = {
+        "device": device,
+        "latitude": latitude,
+        "longitude": longitude,
+        "timezone_id": timezone_id,
+        "locale": locale,
+        "accept_language": accept_language,
+        "user_agent": user_agent,
+    }
+    values = {key: value for key, value in raw.items() if value is not None}
+    return values or None
+
+
+def _split_optional_csv(value: str | None) -> list[str] | None:
+    if not value:
+        return None
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    return items or None
+
+
 def validate_output_dir(output: Path) -> Path:
     """Validate output directory path."""
     # Check if parent directory exists or can be created
@@ -185,6 +216,34 @@ def record(
             max=300000,
         ),
     ] = 30000,
+    device: Annotated[
+        str | None,
+        typer.Option("--device", help="Device emulation preset (e.g. iphone_18, pixel_8)"),
+    ] = None,
+    latitude: Annotated[
+        float | None,
+        typer.Option("--latitude", help="Geolocation latitude override"),
+    ] = None,
+    longitude: Annotated[
+        float | None,
+        typer.Option("--longitude", help="Geolocation longitude override"),
+    ] = None,
+    timezone_id: Annotated[
+        str | None,
+        typer.Option("--timezone", help="IANA timezone override (e.g. Asia/Tokyo)"),
+    ] = None,
+    locale: Annotated[
+        str | None,
+        typer.Option("--locale", help="Browser locale override (e.g. fr-FR)"),
+    ] = None,
+    accept_language: Annotated[
+        str | None,
+        typer.Option("--accept-language", help="Accept-Language header override"),
+    ] = None,
+    user_agent: Annotated[
+        str | None,
+        typer.Option("--user-agent", help="User agent override"),
+    ] = None,
 ) -> None:
     """
     Record browser actions and generate a test case.
@@ -234,6 +293,15 @@ def record(
                 browser_type=browser.value,
                 headless=headless,
                 timeout=timeout,
+                emulation=_build_emulation_override(
+                    device=device,
+                    latitude=latitude,
+                    longitude=longitude,
+                    timezone_id=timezone_id,
+                    locale=locale,
+                    accept_language=accept_language,
+                    user_agent=user_agent,
+                ),
             )
         )
     except KeyboardInterrupt:
@@ -248,6 +316,7 @@ async def run_recorder(
     browser_type: str,
     headless: bool,
     timeout: int,
+    emulation: dict[str, object] | None = None,
 ) -> None:
     """
     Run the browser recorder.
@@ -270,6 +339,7 @@ async def run_recorder(
         headless=headless,
         viewport=(1280, 720),
         timeout=timeout,
+        emulation=emulation,
     )
 
     await recorder.run()
@@ -454,6 +524,94 @@ def replay(
             "--diff-fail/--no-diff-fail", help="Fail replay if visual diff exceeds threshold"
         ),
     ] = False,
+    device: Annotated[
+        str | None,
+        typer.Option("--device", help="Device emulation preset override"),
+    ] = None,
+    latitude: Annotated[
+        float | None,
+        typer.Option("--latitude", help="Geolocation latitude override"),
+    ] = None,
+    longitude: Annotated[
+        float | None,
+        typer.Option("--longitude", help="Geolocation longitude override"),
+    ] = None,
+    timezone_id: Annotated[
+        str | None,
+        typer.Option("--timezone", help="IANA timezone override"),
+    ] = None,
+    locale: Annotated[
+        str | None,
+        typer.Option("--locale", help="Locale override"),
+    ] = None,
+    accept_language: Annotated[
+        str | None,
+        typer.Option("--accept-language", help="Accept-Language header override"),
+    ] = None,
+    user_agent: Annotated[
+        str | None,
+        typer.Option("--user-agent", help="User agent override"),
+    ] = None,
+    a11y: Annotated[
+        bool,
+        typer.Option("--a11y/--no-a11y", help="Run axe-core accessibility audits"),
+    ] = False,
+    a11y_fail: Annotated[
+        bool,
+        typer.Option("--a11y-fail", help="Fail replay when accessibility violations are found"),
+    ] = False,
+    a11y_severity: Annotated[
+        str | None,
+        typer.Option("--a11y-severity", help="Comma-separated axe impact severities to include"),
+    ] = None,
+    a11y_min_severity: Annotated[
+        str | None,
+        typer.Option("--a11y-min-severity", help="Minimum axe impact severity to include"),
+    ] = None,
+    a11y_tags: Annotated[
+        str | None,
+        typer.Option("--a11y-tags", help="Comma-separated WCAG tags to run"),
+    ] = None,
+    perf: Annotated[
+        bool,
+        typer.Option("--perf/--no-perf", help="Collect Web Vitals and resource timing"),
+    ] = False,
+    budget_lcp: Annotated[
+        float | None,
+        typer.Option("--budget-lcp", help="LCP budget in milliseconds"),
+    ] = None,
+    budget_cls: Annotated[
+        float | None,
+        typer.Option("--budget-cls", help="CLS budget"),
+    ] = None,
+    budget_inp: Annotated[
+        float | None,
+        typer.Option("--budget-inp", help="INP budget in milliseconds"),
+    ] = None,
+    budget_ttfb: Annotated[
+        float | None,
+        typer.Option("--budget-ttfb", help="TTFB budget in milliseconds"),
+    ] = None,
+    budget_fcp: Annotated[
+        float | None,
+        typer.Option("--budget-fcp", help="FCP budget in milliseconds"),
+    ] = None,
+    budget_fail: Annotated[
+        bool,
+        typer.Option("--budget-fail", help="Fail replay when a performance budget is breached"),
+    ] = False,
+    devtools: Annotated[
+        bool,
+        typer.Option("--devtools", help="Capture a DevTools inspector snapshot (DOM, storage, network)"),
+    ] = False,
+    verify_language: Annotated[
+        bool,
+        typer.Option("--verify-language", help="Verify the page language matches the locale"),
+    ] = False,
+    expected_text: Annotated[
+        str | None,
+        typer.Option("--expected-text", help="Expected localized text to find on the page"),
+    ] = None,
 ) -> None:
     """Replay a recorded test case and evaluate derived assertions."""
     from tracecase.models import TestCase as RecordedTestCase
@@ -479,19 +637,55 @@ def replay(
             raise typer.Exit(2)
         har = load_har(from_har)
 
-    engine = ReplayEngine(
-        case,
-        headless=not headed,
-        timeout=timeout,
-        heal=heal,
-        har=har,
-        output_dir=output,
-        assertions_enabled=verify,
-        visual_diff=diff,
-        diff_threshold=diff_threshold,
-        visual_fail=diff_fail,
-        testcase_dir=testcase.parent,
-    )
+    budget_data = {
+        "lcp_ms": budget_lcp,
+        "cls": budget_cls,
+        "inp_ms": budget_inp,
+        "ttfb_ms": budget_ttfb,
+        "fcp_ms": budget_fcp,
+    }
+    budget = {key: value for key, value in budget_data.items() if value is not None} or None
+
+    try:
+        engine = ReplayEngine(
+            case,
+            headless=not headed,
+            timeout=timeout,
+            heal=heal,
+            har=har,
+            output_dir=output,
+            assertions_enabled=verify,
+            visual_diff=diff,
+            diff_threshold=diff_threshold,
+            visual_fail=diff_fail,
+            testcase_dir=testcase.parent,
+            emulation=_build_emulation_override(
+                device=device,
+                latitude=latitude,
+                longitude=longitude,
+                timezone_id=timezone_id,
+                locale=locale,
+                accept_language=accept_language,
+                user_agent=user_agent,
+            ),
+            accessibility=a11y,
+            a11y_severity_filter=_split_optional_csv(a11y_severity),
+            a11y_min_severity=a11y_min_severity,
+            a11y_tags=_split_optional_csv(a11y_tags),
+            accessibility_fail=a11y_fail,
+            performance=perf or budget is not None,
+            budget=budget,
+            budget_fail=budget_fail,
+            devtools=devtools,
+            verify_language=verify_language,
+            expected_locale_text=expected_text,
+            language_fail=verify_language,
+            capture_final_screenshot=output is not None
+            and (verify_language or a11y or perf or device is not None or locale is not None),
+        )
+    except Exception as exc:
+        console.print(f"[red]✗ Invalid replay options:[/red] {exc}")
+        raise typer.Exit(2) from None
 
     try:
         result = asyncio.run(engine.run())
@@ -555,6 +749,384 @@ def _print_replay_summary(result: ReplayResult) -> None:
             st = "[green]Passed[/green]" if vd.passed else "[red]Failed[/red]"
             diff_table.add_row(str(i), f"{vd.diff_pixels:,}", f"{vd.diff_percentage:.2f}%", st)
         console.print(diff_table)
+
+    if result.accessibility_summary:
+        summary = result.accessibility_summary
+        color = "green" if not summary.get("total_violations") else "red"
+        console.print(
+            f"[{color}]Accessibility:[/{color}] "
+            f"{summary.get('total_violations', 0)} violation(s), "
+            f"{summary.get('total_passes', 0)} pass(es)"
+        )
+
+    if result.web_vitals is not None:
+        vitals = result.web_vitals
+        console.print(
+            f"[cyan]Web Vitals:[/cyan] LCP {vitals.lcp_ms:.0f}ms | CLS {vitals.cls:.4f} | "
+            f"INP {vitals.inp_ms:.0f}ms | TTFB {vitals.ttfb_ms:.0f}ms | FCP {vitals.fcp_ms:.0f}ms"
+        )
+        if result.performance_budget is not None:
+            budget_color = "green" if result.performance_budget.passed else "red"
+            console.print(
+                f"[{budget_color}]Performance budget:[/{budget_color}] "
+                f"{'passed' if result.performance_budget.passed else 'failed'}"
+            )
+            for breach in result.performance_budget.breaches:
+                console.print(f"  [red]- {breach.message}[/red]")
+
+    if result.language_verification is not None:
+        verification = result.language_verification
+        language_color = "green" if verification.matched else "red"
+        console.print(
+            f"[{language_color}]Language verification:[/{language_color}] "
+            f"{verification.expected_locale} — {verification.message}"
+        )
+
+    if result.devtools_snapshot is not None:
+        console.print("[dim]DevTools snapshot captured[/dim]")
+
+
+@app.command()
+def devices() -> None:
+    """List available device emulation presets and responsive breakpoints."""
+    from tracecase.device_presets import (
+        get_mobile_emulation_presets,
+        get_responsive_breakpoints,
+    )
+
+    print_banner()
+    table = Table(title="Device Presets")
+    table.add_column("ID", style="cyan")
+    table.add_column("Name")
+    table.add_column("Platform")
+    table.add_column("Viewport")
+    for preset in get_mobile_emulation_presets():
+        vp = preset["viewport"]
+        table.add_row(
+            str(preset["id"]),
+            str(preset["name"]),
+            str(preset.get("platform", "")),
+            f"{vp['width']}x{vp['height']}",
+        )
+    console.print(table)
+
+    responsive = Table(title="Responsive Breakpoints")
+    responsive.add_column("ID", style="cyan")
+    responsive.add_column("Name")
+    responsive.add_column("Viewport")
+    for bp in get_responsive_breakpoints():
+        responsive.add_row(
+            str(bp["id"]), str(bp["name"]), f"{bp['width']}x{bp['height']}"
+        )
+    console.print(responsive)
+
+
+@app.command()
+def locales(
+    testcase: Annotated[Path, typer.Argument(help="Path to a testcase.json file")],
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Directory for locale matrix results"),
+    ] = None,
+    locales_csv: Annotated[
+        str | None,
+        typer.Option("--locales", help="Comma-separated locale list (default: built-in matrix)"),
+    ] = None,
+    device: Annotated[
+        str | None,
+        typer.Option("--device", help="Device emulation preset"),
+    ] = None,
+    expected_text: Annotated[
+        str | None,
+        typer.Option("--expected-text", help="Expected localized text to verify"),
+    ] = None,
+    a11y: Annotated[
+        bool,
+        typer.Option("--a11y", help="Run accessibility audits for each locale"),
+    ] = False,
+    perf: Annotated[
+        bool,
+        typer.Option("--perf", help="Collect Web Vitals for each locale"),
+    ] = False,
+    headed: Annotated[
+        bool,
+        typer.Option("--headed", help="Show the browser window"),
+    ] = False,
+    heal: Annotated[
+        bool,
+        typer.Option("--heal/--no-heal", help="Enable selector self-healing"),
+    ] = True,
+) -> None:
+    """Replay a test case across a matrix of locales with per-locale screenshots."""
+    from tracecase.localization import run_locale_matrix
+    from tracecase.models import TestCase as RecordedTestCase
+
+    print_banner()
+    if not testcase.exists():
+        console.print(f"[red]✗ Test case not found:[/red] {testcase}")
+        raise typer.Exit(2)
+    try:
+        case = RecordedTestCase.model_validate_json(testcase.read_text(encoding="utf-8"))
+    except Exception as exc:
+        console.print(f"[red]✗ Invalid test case:[/red] {exc}")
+        raise typer.Exit(2) from None
+
+    locale_list = _split_optional_csv(locales_csv)
+    output_dir = output or testcase.parent / f"{testcase.stem}_locales"
+
+    try:
+        result = asyncio.run(
+            run_locale_matrix(
+                case,
+                locale_list,
+                output_dir=output_dir,
+                headless=not headed,
+                heal=heal,
+                accessibility=a11y,
+                performance=perf,
+                expected_text=expected_text,
+                device=device,
+            )
+        )
+    except Exception as exc:
+        console.print(f"[red]✗ Locale matrix failed:[/red] {exc}")
+        raise typer.Exit(2) from None
+
+    table = Table(title="Locale Matrix Results")
+    table.add_column("Locale", style="cyan")
+    table.add_column("Language")
+    table.add_column("Direction")
+    table.add_column("Status")
+    table.add_column("A11y Violations")
+    table.add_column("Screenshot")
+    colors = {"passed": "green", "failed": "red", "error": "red"}
+    for outcome in result.locales:
+        locale_info = outcome.locale
+        status_color = colors.get(outcome.status, "white")
+        table.add_row(
+            locale_info.locale,
+            locale_info.expected_language,
+            "RTL" if locale_info.rtl else "LTR",
+            f"[{status_color}]{outcome.status}[/{status_color}]",
+            str(outcome.accessibility_violations),
+            outcome.screenshot or "-",
+        )
+    console.print(table)
+    summary_color = colors.get(result.status, "white")
+    console.print(
+        f"[{summary_color}]Locale matrix {result.status}[/{summary_color}] "
+        f"({result.passed_count} passed, {result.failed_count} failed, "
+        f"{result.distinct_text_signatures} distinct content signatures)"
+    )
+    console.print(f"[dim]Results: {Path(result.output_dir) / 'locale_matrix.json'}[/dim]")
+    raise typer.Exit(result.exit_code)
+
+
+@app.command()
+def accessibility(
+    testcase: Annotated[Path, typer.Argument(help="Path to a testcase.json file")],
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Directory for replay output and artifacts"),
+    ] = None,
+    severity: Annotated[
+        str | None,
+        typer.Option("--severity", help="Comma-separated axe impact severities to include"),
+    ] = None,
+    min_severity: Annotated[
+        str | None,
+        typer.Option("--min-severity", help="Minimum axe impact severity to include"),
+    ] = None,
+    tags: Annotated[
+        str | None,
+        typer.Option("--tags", help="Comma-separated WCAG tags to run"),
+    ] = None,
+    device: Annotated[
+        str | None,
+        typer.Option("--device", help="Device emulation preset"),
+    ] = None,
+    fail: Annotated[
+        bool,
+        typer.Option("--fail", help="Exit non-zero if accessibility violations are found"),
+    ] = False,
+    headed: Annotated[
+        bool,
+        typer.Option("--headed", help="Show the browser window"),
+    ] = False,
+) -> None:
+    """Run axe-core accessibility audits against a recorded test case."""
+    from tracecase.models import TestCase as RecordedTestCase
+    from tracecase.replay.engine import ReplayEngine
+
+    print_banner()
+    if not testcase.exists():
+        console.print(f"[red]✗ Test case not found:[/red] {testcase}")
+        raise typer.Exit(2)
+    try:
+        case = RecordedTestCase.model_validate_json(testcase.read_text(encoding="utf-8"))
+    except Exception as exc:
+        console.print(f"[red]✗ Invalid test case:[/red] {exc}")
+        raise typer.Exit(2) from None
+
+    try:
+        engine = ReplayEngine(
+            case,
+            headless=not headed,
+            output_dir=output,
+            accessibility=True,
+            a11y_severity_filter=_split_optional_csv(severity),
+            a11y_min_severity=min_severity,
+            a11y_tags=_split_optional_csv(tags),
+            accessibility_fail=fail,
+            devtools=True,
+            emulation=_build_emulation_override(device=device),
+            capture_final_screenshot=True,
+        )
+        result = asyncio.run(engine.run())
+    except Exception as exc:
+        console.print(f"[red]✗ Accessibility audit failed:[/red] {exc}")
+        raise typer.Exit(2) from None
+
+    table = Table(title="Accessibility Audit Results")
+    table.add_column("Step", style="cyan")
+    table.add_column("URL")
+    table.add_column("Violations")
+    table.add_column("Impacts")
+    for step in result.steps:
+        audit = step.accessibility
+        if audit is None:
+            continue
+        impacts = ", ".join(
+            f"{impact}:{count}" for impact, count in audit.severity_counts.items()
+        )
+        table.add_row(
+            str(step.number),
+            audit.url or "-",
+            str(len(audit.violations)),
+            impacts or "-",
+        )
+    console.print(table)
+    if result.accessibility_summary:
+        summary = result.accessibility_summary
+        console.print(
+            f"[bold]Total violations:[/bold] {summary.get('total_violations', 0)} "
+            f"| passes: {summary.get('total_passes', 0)}"
+        )
+    exit_code = 2 if result.status == "error" else 0
+    if fail and result.accessibility_summary and result.accessibility_summary.get(
+        "total_violations", 0
+    ):
+        exit_code = 1
+    raise typer.Exit(exit_code)
+
+
+@app.command()
+def performance(
+    testcase: Annotated[Path, typer.Argument(help="Path to a testcase.json file")],
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Directory for replay output and artifacts"),
+    ] = None,
+    device: Annotated[
+        str | None,
+        typer.Option("--device", help="Device emulation preset"),
+    ] = None,
+    budget_lcp: Annotated[
+        float | None,
+        typer.Option("--budget-lcp", help="LCP budget in milliseconds"),
+    ] = None,
+    budget_cls: Annotated[
+        float | None,
+        typer.Option("--budget-cls", help="CLS budget"),
+    ] = None,
+    budget_inp: Annotated[
+        float | None,
+        typer.Option("--budget-inp", help="INP budget in milliseconds"),
+    ] = None,
+    budget_ttfb: Annotated[
+        float | None,
+        typer.Option("--budget-ttfb", help="TTFB budget in milliseconds"),
+    ] = None,
+    budget_fcp: Annotated[
+        float | None,
+        typer.Option("--budget-fcp", help="FCP budget in milliseconds"),
+    ] = None,
+    fail: Annotated[
+        bool,
+        typer.Option("--fail", help="Exit non-zero if a performance budget is breached"),
+    ] = False,
+    headed: Annotated[
+        bool,
+        typer.Option("--headed", help="Show the browser window"),
+    ] = False,
+) -> None:
+    """Collect Web Vitals and evaluate performance budgets for a test case."""
+    from tracecase.models import TestCase as RecordedTestCase
+    from tracecase.replay.engine import ReplayEngine
+
+    print_banner()
+    if not testcase.exists():
+        console.print(f"[red]✗ Test case not found:[/red] {testcase}")
+        raise typer.Exit(2)
+    try:
+        case = RecordedTestCase.model_validate_json(testcase.read_text(encoding="utf-8"))
+    except Exception as exc:
+        console.print(f"[red]✗ Invalid test case:[/red] {exc}")
+        raise typer.Exit(2) from None
+
+    budget_data = {
+        "lcp_ms": budget_lcp,
+        "cls": budget_cls,
+        "inp_ms": budget_inp,
+        "ttfb_ms": budget_ttfb,
+        "fcp_ms": budget_fcp,
+    }
+    budget = {key: value for key, value in budget_data.items() if value is not None} or None
+
+    try:
+        engine = ReplayEngine(
+            case,
+            headless=not headed,
+            output_dir=output,
+            performance=True,
+            budget=budget,
+            budget_fail=fail,
+            emulation=_build_emulation_override(device=device),
+        )
+        result = asyncio.run(engine.run())
+    except Exception as exc:
+        console.print(f"[red]✗ Performance run failed:[/red] {exc}")
+        raise typer.Exit(2) from None
+
+    if result.web_vitals is not None:
+        table = Table(title="Web Vitals")
+        table.add_column("Metric", style="cyan")
+        table.add_column("Value")
+        v = result.web_vitals
+        table.add_row("LCP", f"{v.lcp_ms:.2f} ms")
+        table.add_row("CLS", f"{v.cls:.4f}")
+        table.add_row("INP", f"{v.inp_ms:.2f} ms")
+        table.add_row("TTFB", f"{v.ttfb_ms:.2f} ms")
+        table.add_row("FCP", f"{v.fcp_ms:.2f} ms")
+        table.add_row("DOM Content Loaded", f"{v.dom_content_loaded_ms:.2f} ms")
+        table.add_row("Load Event", f"{v.load_event_ms:.2f} ms")
+        table.add_row("Resources", str(v.resource_count))
+        table.add_row("Transfer Size", f"{v.total_transfer_size_bytes:,} bytes")
+        console.print(table)
+
+    if result.performance_budget is not None:
+        budget_color = "green" if result.performance_budget.passed else "red"
+        console.print(
+            f"[{budget_color}]Budget: "
+            f"{'passed' if result.performance_budget.passed else 'failed'}[/{budget_color}]"
+        )
+        for breach in result.performance_budget.breaches:
+            console.print(f"  [red]- {breach.message}[/red]")
+
+    exit_code = 2 if result.status == "error" else 0
+    if fail and result.performance_budget is not None and not result.performance_budget.passed:
+        exit_code = 1
+    raise typer.Exit(exit_code)
 
 
 @app.command()

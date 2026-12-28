@@ -9,11 +9,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from playwright.async_api import ConsoleMessage, Dialog, Download, FileChooser, Page, Request, Response
+from playwright.async_api import (
+    ConsoleMessage,
+    Dialog,
+    Download,
+    FileChooser,
+    Page,
+    Request,
+    Response,
+)
 from rich.console import Console
 
 from tracecase.browser import BrowserManager
 from tracecase.control_panel import CONTROL_PANEL_JS, inject_control_panel, update_panel_ui
+from tracecase.devtools import DevToolsInspector
+from tracecase.emulation import (
+    EmulationConfig,
+    emulation_from_kwargs,
+    normalize_emulation,
+)
 from tracecase.events import EVENT_LISTENER_JS, parse_element_info, setup_event_listeners
 from tracecase.exporters import HTMLExporter, JSONExporter, MarkdownExporter
 from tracecase.models import (
@@ -74,6 +88,14 @@ class Recorder:
         stream_token: str | None = None,
         owner_id: str = "default_user",
         project_id: str = "default_project",
+        emulation: EmulationConfig | dict[str, Any] | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
+        timezone_id: str | None = None,
+        locale: str | None = None,
+        accept_language: str | None = None,
+        device: str | None = None,
+        user_agent: str | None = None,
     ) -> None:
         """
         Initialize the recorder.
@@ -98,6 +120,31 @@ class Recorder:
         self.name = name
         self.browser_type = browser_type
         self.headless = headless
+
+        direct_emulation = emulation_from_kwargs(
+            latitude=latitude,
+            longitude=longitude,
+            timezone_id=timezone_id,
+            locale=locale,
+            accept_language=accept_language,
+            device=device,
+            user_agent=user_agent,
+        )
+        base_emulation = normalize_emulation(emulation)
+        if base_emulation is not None and direct_emulation is not None:
+            self.emulation: EmulationConfig | None = base_emulation.merge(direct_emulation)
+        else:
+            self.emulation = base_emulation or direct_emulation
+
+        if self.emulation is not None:
+            context_kwargs = self.emulation.resolved_context_kwargs(default_viewport=viewport)
+            resolved_viewport = context_kwargs.get("viewport")
+            if isinstance(resolved_viewport, dict):
+                viewport = (
+                    int(resolved_viewport.get("width", viewport[0])),
+                    int(resolved_viewport.get("height", viewport[1])),
+                )
+
         self.viewport = viewport
         self.timeout = timeout
         self.auto_start = auto_start
@@ -119,6 +166,7 @@ class Recorder:
             timeout_ms=timeout,
             owner_id=owner_id,
             project_id=project_id,
+            emulation=self.emulation,
         )
 
         # Multi-tab and streaming components
@@ -148,6 +196,7 @@ class Recorder:
         # Browser manager and pages
         self._browser_manager: BrowserManager | None = None
         self._pages: list[Page] = []
+        self.devtools = DevToolsInspector()
 
         # Control flags
         self._stop_event = asyncio.Event()
@@ -253,6 +302,7 @@ class Recorder:
             viewport=self.viewport,
             timeout=self.timeout,
             launch_args=launch_args,
+            emulation=self.emulation,
         )
 
         try:
@@ -264,6 +314,8 @@ class Recorder:
 
             # Set up listeners for the primary page
             self._setup_page_listeners(page)
+            self.devtools.attach(page, self._browser_manager.context)
+            self.devtools.attach_context()
             console.print("[green]✓[/green] Console & network listeners attached")
 
             if self.embedded:
@@ -397,6 +449,8 @@ class Recorder:
         self._pages.append(new_page)
         page_id = len(self._pages) - 1
         self._setup_page_listeners(new_page)
+        if self._browser_manager is not None:
+            self.devtools.attach_page(new_page)
         with contextlib.suppress(Exception):
             await setup_event_listeners(new_page, self, page_id=page_id)
         console.print(f"[green]✓[/green] New tab/popup #{page_id} detected and instrumented")
@@ -645,6 +699,11 @@ class Recorder:
             frames_sent=frames,
             total_bytes_streamed=total_bytes,
             owner_id=self.owner_id,
+            emulation=(
+                self.emulation.model_dump(exclude_none=True)
+                if self.emulation is not None
+                else None
+            ),
         )
 
     async def close(self) -> None:
@@ -1201,6 +1260,7 @@ class Recorder:
             browser=self.browser_type,
             viewport={"width": self.viewport[0], "height": self.viewport[1]},
             user_agent=user_agent,
+            emulation=self.emulation,
             steps=self.steps,
             console_logs=self.console_logs,
             network_requests=self.network_requests,

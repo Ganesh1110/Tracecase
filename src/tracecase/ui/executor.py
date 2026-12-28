@@ -84,6 +84,18 @@ class ExecutionOrchestrator:
         visual_diff: bool = False,
         diff_threshold: float = 0.1,
         retries: int = 2,
+        emulation: dict[str, Any] | None = None,
+        accessibility: bool = False,
+        a11y_severity_filter: list[str] | None = None,
+        a11y_min_severity: str | None = None,
+        a11y_tags: list[str] | None = None,
+        accessibility_fail: bool = False,
+        performance: bool = False,
+        budget: dict[str, Any] | None = None,
+        budget_fail: bool = False,
+        devtools: bool = False,
+        verify_language: bool = False,
+        expected_locale_text: str | None = None,
     ) -> dict[str, Any]:
         """Create execution record and start asynchronous execution worker."""
         # Resolve test case
@@ -127,6 +139,18 @@ class ExecutionOrchestrator:
                 diff_threshold=diff_threshold,
                 retries=bounded_retries,
                 queued_at_monotonic=queued_at_mono,
+                emulation=emulation,
+                accessibility=accessibility,
+                a11y_severity_filter=a11y_severity_filter,
+                a11y_min_severity=a11y_min_severity,
+                a11y_tags=a11y_tags,
+                accessibility_fail=accessibility_fail,
+                performance=performance,
+                budget=budget,
+                budget_fail=budget_fail,
+                devtools=devtools,
+                verify_language=verify_language,
+                expected_locale_text=expected_locale_text,
             )
         )
         self.active_tasks[execution_id] = task
@@ -153,6 +177,18 @@ class ExecutionOrchestrator:
         diff_threshold: float,
         retries: int = 2,
         queued_at_monotonic: float | None = None,
+        emulation: dict[str, Any] | None = None,
+        accessibility: bool = False,
+        a11y_severity_filter: list[str] | None = None,
+        a11y_min_severity: str | None = None,
+        a11y_tags: list[str] | None = None,
+        accessibility_fail: bool = False,
+        performance: bool = False,
+        budget: dict[str, Any] | None = None,
+        budget_fail: bool = False,
+        devtools: bool = False,
+        verify_language: bool = False,
+        expected_locale_text: str | None = None,
     ) -> None:
         """Internal execution loop with retry intelligence and attempt history."""
         queue_wait_ms = elapsed_ms(queued_at_monotonic) if queued_at_monotonic is not None else 0.0
@@ -189,6 +225,7 @@ class ExecutionOrchestrator:
         failed_count = 0
         total_steps = len(testcase.steps)
         exit_code = 0
+        last_replay_res: ReplayResult | None = None
 
         try:
             for attempt in range(1, total_attempts + 1):
@@ -244,6 +281,22 @@ class ExecutionOrchestrator:
                             }
                         )
 
+                    a11y_data = (
+                        step_res.accessibility.model_dump(mode="json")
+                        if step_res.accessibility
+                        else None
+                    )
+                    perf_data = (
+                        step_res.web_vitals.model_dump(mode="json", exclude={"resources"})
+                        if step_res.web_vitals
+                        else None
+                    )
+                    budget_data = (
+                        step_res.performance_budget.model_dump(mode="json")
+                        if step_res.performance_budget
+                        else None
+                    )
+
                     log_execution_step(
                         execution_id=execution_id,
                         step_number=step_num,
@@ -258,6 +311,9 @@ class ExecutionOrchestrator:
                         if step_res.visual_diff
                         else None,
                         assertions=assertions_data,
+                        accessibility=a11y_data,
+                        performance=perf_data,
+                        performance_budget=budget_data,
                     )
 
                     prefix = f"[Attempt {attempt}] " if total_attempts > 1 else ""
@@ -269,6 +325,10 @@ class ExecutionOrchestrator:
                     for ad in assertions_data:
                         ast_status = "PASS" if ad["passed"] else "FAIL"
                         log_entry += f" | Assert [{ad['kind']}]: {ast_status}"
+                    if a11y_data:
+                        log_entry += f" | A11y violations: {len(a11y_data.get('violations') or [])}"
+                    if perf_data:
+                        log_entry += f" | LCP {perf_data.get('lcp_ms', 0)}ms CLS {perf_data.get('cls', 0)}"
                     overall_logs.append(log_entry)
 
                     await broadcast_execution_event(
@@ -286,6 +346,9 @@ class ExecutionOrchestrator:
                             "error": step_res.error,
                             "screenshot_path": screenshot,
                             "assertions": assertions_data,
+                            "accessibility": a11y_data,
+                            "web_vitals": perf_data,
+                            "performance_budget": budget_data,
                             "log": log_entry,
                         },
                     )
@@ -304,8 +367,24 @@ class ExecutionOrchestrator:
                         testcase_dir=testcase_dir,
                         step_callback=_step_callback,
                         browser_pool=self.browser_pool,
+                        emulation=emulation,
+                        accessibility=accessibility,
+                        a11y_severity_filter=a11y_severity_filter,
+                        a11y_min_severity=a11y_min_severity,
+                        a11y_tags=a11y_tags,
+                        accessibility_fail=accessibility_fail,
+                        performance=performance,
+                        budget=budget,
+                        budget_fail=budget_fail,
+                        devtools=devtools,
+                        verify_language=verify_language,
+                        expected_locale_text=expected_locale_text,
+                        capture_final_screenshot=bool(
+                            emulation or verify_language or accessibility or performance
+                        ),
                     )
                     replay_res: ReplayResult = await engine.run()
+                    last_replay_res = replay_res
                     att_finish = datetime.now()
                     att_duration = (att_finish - att_start).total_seconds() * 1000.0
 
@@ -475,6 +554,31 @@ class ExecutionOrchestrator:
             curr_cpu_pct = get_cpu_percent()
             curr_load_avg = get_load_average()
 
+            replay_extras: dict[str, Any] = {}
+            if last_replay_res is not None:
+                if last_replay_res.emulation is not None:
+                    replay_extras["emulation"] = last_replay_res.emulation
+                if last_replay_res.web_vitals is not None:
+                    replay_extras["web_vitals"] = last_replay_res.web_vitals.model_dump(
+                        mode="json", exclude={"resources"}
+                    )
+                if last_replay_res.performance_budget is not None:
+                    replay_extras["performance_budget"] = (
+                        last_replay_res.performance_budget.model_dump(mode="json")
+                    )
+                if last_replay_res.accessibility_summary is not None:
+                    replay_extras["accessibility_summary"] = (
+                        last_replay_res.accessibility_summary
+                    )
+                if last_replay_res.language_verification is not None:
+                    replay_extras["language_verification"] = (
+                        last_replay_res.language_verification.model_dump(mode="json")
+                    )
+                if last_replay_res.devtools_snapshot is not None:
+                    replay_extras["devtools_snapshot"] = last_replay_res.devtools_snapshot
+                if last_replay_res.final_screenshot is not None:
+                    replay_extras["final_screenshot"] = last_replay_res.final_screenshot
+
             update_execution_run_status(
                 execution_id=execution_id,
                 status=final_status,
@@ -499,6 +603,7 @@ class ExecutionOrchestrator:
                 cpu_percent=curr_cpu_pct,
                 load_average=curr_load_avg,
                 artifact_size_bytes=total_art_bytes,
+                **replay_extras,
             )
 
             # Apply configurable artifact retention policy
@@ -532,6 +637,7 @@ class ExecutionOrchestrator:
                     "cpu_percent": curr_cpu_pct,
                     "load_average": curr_load_avg,
                     "artifact_size_bytes": total_art_bytes,
+                    **replay_extras,
                 },
             )
         except asyncio.CancelledError:

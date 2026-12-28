@@ -9,6 +9,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from tracecase.emulation import EmulationConfig
+
 
 class StreamSessionState(str, Enum):
     """Lifecycle states of an embedded streaming browser session."""
@@ -36,6 +38,7 @@ class StreamSessionConfig(BaseModel):
     timeout_ms: int = 30000
     owner_id: str = "default_user"
     project_id: str = "default_project"
+    emulation: EmulationConfig | None = None
 
 
 class ScreencastMetadata(BaseModel):
@@ -76,6 +79,7 @@ class StreamSessionInfo(BaseModel):
     total_bytes_streamed: int = 0
     owner_id: str
     error: str | None = None
+    emulation: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
