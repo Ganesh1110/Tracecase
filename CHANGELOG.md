@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.1] - 2026-12-28
+
+### Added
+- **Phase 1 — Core Browser & Page Testing**:
+  - Geo-location, timezone, locale, and device emulation (`src/tracecase/emulation.py`).
+  - Multi-locale localization matrix execution and language verification (`src/tracecase/localization.py`).
+  - Offline `axe-core` accessibility audits (`src/tracecase/accessibility.py`, `src/tracecase/vendor/axe.min.js`).
+  - Updated mobile/desktop device presets (incl. iPhone 18) and responsive breakpoints (`src/tracecase/device_presets.py`).
+  - Web Vitals capture and performance budget evaluation (`src/tracecase/performance.py`).
+  - DevTools snapshot and inspector (`src/tracecase/devtools.py`).
+- **Phase 2 — Multi-Engine & Codegen Expansion**:
+  - Optional Selenium WebDriver adapter (`tracecase[selenium]`) supporting Chrome, Firefox, Edge, native macOS Safari (`safaridriver`), and remote Grid URLs.
+  - Selenium 4 Grid status probing, Docker Compose generator, and parallel browser matrix runner + Studio API endpoints.
+  - Puppeteer, Cypress, Vitest Browser Mode, and Taiko code generators & runners.
+  - Playwright Cloud–style distributed WebSocket worker pool and Studio API endpoints.
+  - Extended browser channel profiles (Opera, Yandex, macOS Golden Gate, IE Mode via Edge on Windows Grid).
+
 ## [0.2.0] - 2026-11-18
 
 ### Added
