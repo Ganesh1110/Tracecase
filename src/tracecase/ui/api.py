@@ -4779,4 +4779,69 @@ async def rollback_agent_repair(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Phase 8: Local Model QA Benchmark Endpoints
+# ---------------------------------------------------------------------------
+
+
+class LocalModelBenchmarkRequest(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    models: list[str] = Field(default_factory=list, min_length=1)
+    timeout_s: float = Field(default=30.0, gt=0.0, le=120.0)
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+
+
+@router.get("/agent/benchmarks/tasks")
+async def list_local_benchmark_tasks() -> list[dict[str, Any]]:
+    """Return the built-in Phase 8 autonomous QA benchmark suite."""
+    from tracecase.agent.benchmark import get_default_qa_benchmark_tasks
+
+    return [t.model_dump(mode="json") for t in get_default_qa_benchmark_tasks()]
+
+
+@router.get("/agent/benchmarks")
+async def list_local_benchmarks() -> list[dict[str, Any]]:
+    """List persisted Phase 8 local model benchmark reports."""
+    from tracecase.agent.benchmark import LocalModelBenchmarkStore
+
+    return [r.model_dump(mode="json") for r in LocalModelBenchmarkStore().list_reports()]
+
+
+@router.get("/agent/benchmarks/{benchmark_id}")
+async def get_local_benchmark(benchmark_id: str) -> dict[str, Any]:
+    """Retrieve a single Phase 8 local model benchmark report."""
+    from tracecase.agent.benchmark import LocalModelBenchmarkStore
+
+    report = LocalModelBenchmarkStore().load(benchmark_id)
+    if report is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Benchmark '{benchmark_id}' not found",
+        )
+    return report.model_dump(mode="json")
+
+
+@router.post("/agent/benchmarks/run")
+async def run_local_benchmark_endpoint(req: LocalModelBenchmarkRequest) -> dict[str, Any]:
+    """Run real local-model QA benchmarks (strictly Local-Only, zero simulated fallback)."""
+    from tracecase.agent.benchmark import LocalModelBenchmarkStore, run_local_model_benchmark
+
+    cfg = get_settings()
+    eff_provider = req.provider or cfg.get("ai_provider", "ollama")
+    eff_base = req.base_url or cfg.get("ai_api_base", "http://127.0.0.1:11434")
+    eff_local_only = cfg.get("ai_local_only", "true").lower() != "false"
+
+    report = await run_local_model_benchmark(
+        provider_name=eff_provider,
+        base_url=eff_base,
+        models=req.models,
+        local_only=eff_local_only,
+        timeout_s=req.timeout_s,
+        temperature=req.temperature,
+    )
+    LocalModelBenchmarkStore().save(report)
+    return report.model_dump(mode="json")
+
+
 

@@ -496,4 +496,11 @@ export const api = {
     request(`/agent/repairs/${repairId}/reject`, { method: 'POST', body: JSON.stringify(payload) }),
   rollbackAgentRepair: (repairId, payload = {}) =>
     request(`/agent/repairs/${repairId}/rollback`, { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Phase 8: Local Model QA Benchmark
+  getAgentBenchmarkTasks: () => request('/agent/benchmarks/tasks'),
+  listAgentBenchmarks: () => request('/agent/benchmarks'),
+  getAgentBenchmark: (benchmarkId) => request(`/agent/benchmarks/${benchmarkId}`),
+  runAgentBenchmark: (payload) =>
+    request('/agent/benchmarks/run', { method: 'POST', body: JSON.stringify(payload) }),
 };
