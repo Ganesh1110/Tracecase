@@ -1113,6 +1113,45 @@ async def run_testcase_on_selenium_grid(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+class PlaywrightNodeRegisterRequest(BaseModel):
+    id: str
+    ws_endpoint: str
+    browsers: list[str] = Field(default_factory=lambda: ["chromium", "firefox", "webkit"])
+    max_sessions: int = Field(default=4, ge=1)
+    region: str = "local"
+
+
+@router.get("/engines/playwright/cloud/nodes")
+async def list_playwright_cloud_nodes() -> list[dict[str, Any]]:
+    """List registered Playwright Cloud WebSocket worker nodes."""
+    from tracecase.engines.playwright.cloud import playwright_cloud_pool
+
+    return [n.model_dump(mode="json") for n in playwright_cloud_pool.list_nodes()]
+
+
+@router.post("/engines/playwright/cloud/nodes")
+async def register_playwright_cloud_node(req: PlaywrightNodeRegisterRequest) -> dict[str, Any]:
+    """Register a remote or local Playwright ``run-server`` WebSocket node."""
+    from tracecase.engines.playwright.cloud import PlaywrightWorkerNode, playwright_cloud_pool
+
+    try:
+        node = playwright_cloud_pool.register_node(PlaywrightWorkerNode(**req.model_dump()))
+        return node.model_dump(mode="json")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.delete("/engines/playwright/cloud/nodes/{node_id}")
+async def delete_playwright_cloud_node(node_id: str) -> dict[str, bool]:
+    """Remove a Playwright Cloud WebSocket worker node."""
+    from tracecase.engines.playwright.cloud import playwright_cloud_pool
+
+    removed = playwright_cloud_pool.remove_node(node_id)
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Worker node not found")
+    return {"removed": True}
+
+
 @router.get("/engines/{engine_id}")
 async def get_engine_profile_endpoint(engine_id: str) -> dict[str, Any]:
     """Retrieve capability profile for a single engine."""

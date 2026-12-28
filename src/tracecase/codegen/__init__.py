@@ -11,14 +11,22 @@ from tracecase.codegen.puppeteer_exporter import (
     run_puppeteer_script,
 )
 from tracecase.codegen.pytest_exporter import PytestExporter, generate_pytest_code
+from tracecase.codegen.vitest_exporter import (
+    VitestBrowserExporter,
+    generate_vitest_browser_code,
+    run_vitest_browser_test,
+)
 
 __all__ = [
     "CypressExporter",
     "PuppeteerExporter",
     "PytestExporter",
+    "VitestBrowserExporter",
     "generate_cypress_code",
     "generate_puppeteer_code",
     "generate_pytest_code",
+    "generate_vitest_browser_code",
     "run_cypress_spec",
     "run_puppeteer_script",
+    "run_vitest_browser_test",
 ]
