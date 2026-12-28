@@ -139,7 +139,36 @@ Only one phase is implemented and verified per execution.
   - Connect the registry to the Phase 4 Local QA Agent Orchestrator loop.
 
 ## PHASE 4 — Implement the Local QA Agent Orchestrator
-- **Status:** Not Started
+
+- **Status:** Verified (verified with scripted deterministic provider; live local LLM end-to-end run recommended when Ollama/vLLM/LM Studio is running)
+- **Objectives:**
+  - Implement the bounded `Understand → Plan → Select Tool → Execute → Observe → Verify → Replan → Complete` agent loop.
+  - Persist agent task state, stream progress events, enforce iteration/replan limits, support cancellation/resume, and pause on human-approval gates.
+  - Preserve a structured public audit trail without persisting private model chain-of-thought.
+- **Implemented Changes:**
+  - Added `src/tracecase/agent/models.py` (`AgentTaskStatus`, `AgentStage`, `PlanStep`, `AgentDecision`, `AgentObservation`, `AgentEvent`, `AgentAuditEntry`, `PendingApproval`, `AgentTaskState`).
+  - Added `src/tracecase/agent/store.py` (`AgentTaskStore` JSON-backed local persistence for save/load/list/resume).
+  - Added `src/tracecase/agent/orchestrator.py` (`LocalQAAgentOrchestrator` with `PLAN_JSON_SCHEMA`, `DECISION_JSON_SCHEMA`, `<untrusted_data>` wrapping for untrusted tool outputs, approval callback/pause-resume, cooperative cancellation, bounded iterations & replans, and structured event callbacks).
+  - Updated `src/tracecase/agent/__init__.py` exports.
+- **Files Modified / Added:**
+  - `src/tracecase/agent/models.py` (new)
+  - `src/tracecase/agent/store.py` (new)
+  - `src/tracecase/agent/orchestrator.py` (new)
+  - `src/tracecase/agent/__init__.py`
+  - `tests/test_qa_agent_orchestrator.py` (new)
+  - `docs/QA_AGENT_IMPLEMENTATION_ROADMAP.md`
+- **Tests Added:**
+  - `test_full_agent_loop_plan_execute_replan_complete`
+  - `test_human_approval_pause_and_resume`
+  - `test_cancellation_and_iteration_limit`
+- **Tests Executed & Results:**
+  - `.venv/bin/ruff check src/tracecase/agent/ tests/test_qa_agent_orchestrator.py tests/test_qa_tool_registry.py` → All checks passed
+  - `.venv/bin/pytest tests/test_qa_agent_orchestrator.py tests/test_qa_tool_registry.py -v` → 8/8 passed (0.29s)
+- **Known Limitations:**
+  - Verified with deterministic scripted provider; live multi-step planning with an actual local model should be smoke-tested when Ollama/vLLM/LM Studio is running.
+  - Studio REST/WebSocket endpoint wiring for live agent task streaming will connect cleanly in a subsequent integration step.
+- **Remaining Work:**
+  - Phase 5 knowledge/evidence retrieval integration into planner context.
 
 ## PHASE 5 — Improve QA Knowledge and Evidence Retrieval
 - **Status:** Not Started
