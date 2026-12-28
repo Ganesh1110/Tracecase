@@ -15,6 +15,7 @@ import {
   X,
   Plus,
   Copy,
+  Download,
   ExternalLink,
   Camera,
   Settings2,
