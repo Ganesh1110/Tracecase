@@ -1041,6 +1041,78 @@ async def get_engine_capabilities() -> dict[str, Any]:
     return host_caps.model_dump(mode="json")
 
 
+class SeleniumGridRunRequest(BaseModel):
+    hub_url: str = Field(..., description="Selenium Grid hub URL (e.g. http://127.0.0.1:4444)")
+    browsers: list[str] = Field(default_factory=lambda: ["chrome", "firefox"])
+    max_concurrency: int = Field(default=4, ge=1, le=32)
+    headless: bool = True
+    timeout_ms: int = Field(default=30000, ge=1000)
+
+
+@router.get("/engines/selenium/grid/status")
+async def get_selenium_grid_status(hub_url: str) -> dict[str, Any]:
+    """Probe a Selenium 4 Grid hub ``/status`` endpoint."""
+    from tracecase.engines.selenium.grid import probe_selenium_grid
+
+    try:
+        result = await probe_selenium_grid(hub_url)
+        return result.model_dump(mode="json")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/engines/selenium/grid/compose")
+async def get_selenium_grid_compose(
+    chrome_replicas: int = 2,
+    firefox_replicas: int = 1,
+    edge_replicas: int = 1,
+    port: int = 4444,
+) -> dict[str, Any]:
+    """Generate a Docker Compose YAML config for a local Selenium 4 Grid."""
+    from tracecase.engines.selenium.grid import generate_grid_compose
+
+    yaml_text = generate_grid_compose(
+        chrome_replicas=chrome_replicas,
+        firefox_replicas=firefox_replicas,
+        edge_replicas=edge_replicas,
+        port=port,
+    )
+    return {
+        "filename": "docker-compose.selenium-grid.yml",
+        "hub_url": f"http://127.0.0.1:{port}",
+        "yaml": yaml_text,
+    }
+
+
+@router.post("/testcases/{testcase_id}/selenium-grid")
+async def run_testcase_on_selenium_grid(
+    testcase_id: str,
+    req: SeleniumGridRunRequest,
+) -> dict[str, Any]:
+    """Run a recorded TestCase in parallel across browsers on a Selenium Grid hub."""
+    from tracecase.engines.selenium.grid import run_grid_matrix
+
+    path, testcase = resolve_testcase_file(testcase_id)
+    if testcase is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Test case '{testcase_id}' not found.",
+        )
+
+    try:
+        return await run_grid_matrix(
+            testcase,
+            hub_url=req.hub_url,
+            browsers=req.browsers,
+            max_concurrency=req.max_concurrency,
+            headless=req.headless,
+            timeout_ms=req.timeout_ms,
+            output_dir=(path.parent / "selenium_grid") if path else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.get("/engines/{engine_id}")
 async def get_engine_profile_endpoint(engine_id: str) -> dict[str, Any]:
     """Retrieve capability profile for a single engine."""

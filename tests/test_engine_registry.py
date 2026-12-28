@@ -86,21 +86,30 @@ async def test_playwright_capability_profile_verifications() -> None:
 
 @pytest.mark.asyncio
 async def test_selenium_capability_profile_verifications() -> None:
-    """Verify Selenium capabilities are marked NOT_YET_IMPLEMENTED and reflect OS safari status."""
+    """Verify Selenium capabilities accurately reflect installed package and OS safari status."""
+    from tracecase.engines.selenium.adapter import is_selenium_installed
+
     registry = get_engine_registry()
     profile = await registry.get_engine_profile("selenium")
+    installed = is_selenium_installed()
 
     assert profile.engine_id == "selenium"
-    assert profile.is_operational is False
+    assert profile.is_operational is installed
     assert "Platform Expansion A" in profile.roadmap_phase
 
-    # Desktop web is planned, not yet operational
-    assert profile.platforms[PlatformType.DESKTOP_WEB.value] == CapabilityStatus.NOT_YET_IMPLEMENTED
-    assert profile.browsers[BrowserChannel.CHROME.value] == CapabilityStatus.NOT_YET_IMPLEMENTED
+    expected_web = CapabilityStatus.SUPPORTED if installed else CapabilityStatus.AVAILABLE_BUT_NOT_INSTALLED
+    assert profile.platforms[PlatformType.DESKTOP_WEB.value] == expected_web
+    assert profile.browsers[BrowserChannel.CHROME.value] == expected_web
 
     # Safari requires macOS infrastructure
     if sys.platform == "darwin":
-        assert profile.browsers[BrowserChannel.SAFARI.value] == CapabilityStatus.REQUIRES_EXTERNAL_INFRASTRUCTURE
+        if installed:
+            assert profile.browsers[BrowserChannel.SAFARI.value] in {
+                CapabilityStatus.SUPPORTED,
+                CapabilityStatus.REQUIRES_EXTERNAL_INFRASTRUCTURE,
+            }
+        else:
+            assert profile.browsers[BrowserChannel.SAFARI.value] == CapabilityStatus.REQUIRES_EXTERNAL_INFRASTRUCTURE
     else:
         assert profile.browsers[BrowserChannel.SAFARI.value] == CapabilityStatus.UNSUPPORTED
 
