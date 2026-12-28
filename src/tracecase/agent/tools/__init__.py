@@ -7,6 +7,7 @@ from tracecase.agent.tools.models import (
     ToolExecutionContext,
     ToolExecutionResult,
     ToolPermission,
+    make_approval_key,
 )
 from tracecase.agent.tools.registry import QATool, QAToolRegistry
 
@@ -19,4 +20,5 @@ __all__ = [
     "ToolExecutionResult",
     "ToolPermission",
     "create_default_tool_registry",
+    "make_approval_key",
 ]

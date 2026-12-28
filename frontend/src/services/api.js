@@ -464,4 +464,36 @@ export const api = {
   },
   getAgentRunDetails: (runId) =>
     request(`/agents/runs/${runId}`),
+
+  // Integrated Local QA Agent Orchestrator, Knowledge, Engines & Healing
+  listOrchestratorTasks: () => request('/agent/tasks'),
+  getOrchestratorTask: (taskId) => request(`/agent/tasks/${taskId}`),
+  createOrchestratorTask: (payload) =>
+    request('/agent/tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  approveOrchestratorTask: (taskId, payload) =>
+    request(`/agent/tasks/${taskId}/approve`, { method: 'POST', body: JSON.stringify(payload) }),
+  cancelOrchestratorTask: (taskId) =>
+    request(`/agent/tasks/${taskId}/cancel`, { method: 'POST' }),
+  searchAgentKnowledge: (query, projectId = 'default_project', environment = 'default', limit = 10) => {
+    const params = new URLSearchParams({ query, project_id: projectId, environment, limit: String(limit) });
+    return request(`/agent/knowledge/search?${params.toString()}`);
+  },
+  runAgentApiEngine: (spec) =>
+    request('/agent/engines/api', { method: 'POST', body: JSON.stringify(spec) }),
+  runAgentDbEngine: (payload) =>
+    request('/agent/engines/db', { method: 'POST', body: JSON.stringify(payload) }),
+  runAgentJourneyEngine: (payload) =>
+    request('/agent/engines/journey', { method: 'POST', body: JSON.stringify(payload) }),
+  listAgentRepairs: (testcaseId = '') =>
+    request(`/agent/repairs${testcaseId ? `?testcase_id=${encodeURIComponent(testcaseId)}` : ''}`),
+  validateAgentRepair: (repairId, payload = {}) =>
+    request(`/agent/repairs/${repairId}/validate`, { method: 'POST', body: JSON.stringify(payload) }),
+  applyAgentRepair: (repairId, payload = {}) =>
+    request(`/agent/repairs/${repairId}/apply`, { method: 'POST', body: JSON.stringify(payload) }),
+  approveAgentRepair: (repairId) =>
+    request(`/agent/repairs/${repairId}/approve`, { method: 'POST' }),
+  rejectAgentRepair: (repairId, payload = {}) =>
+    request(`/agent/repairs/${repairId}/reject`, { method: 'POST', body: JSON.stringify(payload) }),
+  rollbackAgentRepair: (repairId, payload = {}) =>
+    request(`/agent/repairs/${repairId}/rollback`, { method: 'POST', body: JSON.stringify(payload) }),
 };

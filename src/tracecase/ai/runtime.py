@@ -219,13 +219,20 @@ def is_local_or_private_host(url: str, allowed_hosts: list[str] | None = None) -
         if host == suffix or host.endswith(f".{suffix}"):
             return False
 
-    # Loopback / mDNS / internal hostnames
+    # Loopback / mDNS / internal hostnames (reject cloud metadata hostnames)
+    if host == "metadata.google.internal" or host.endswith(".metadata.google.internal"):
+        return False
     if host in ("localhost", "host.docker.internal") or host.endswith((".local", ".internal")):
         return True
 
-    # Check IP address literals
+    # Check IP address literals (unwrap IPv4-mapped IPv6 like ::ffff:8.8.8.8)
     try:
         ip = ipaddress.ip_address(host)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        # Explicitly block cloud instance metadata IP (169.254.169.254)
+        if str(ip) == "169.254.169.254":
+            return False
         return ip.is_loopback or ip.is_private or ip.is_link_local
     except ValueError:
         # Public/external domain name not in allowlist

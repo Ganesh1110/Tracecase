@@ -411,10 +411,9 @@ class DBAssertionOutput(BaseModel):
 
 async def _execute_db_assertion(inp: BaseModel, _ctx: ToolExecutionContext) -> BaseModel:
     assert isinstance(inp, DBAssertionInput)
-    if not _READ_ONLY_SQL_RE.match(inp.sql) or _FORBIDDEN_SQL_RE.search(inp.sql):
-        raise ValueError("Only read-only SELECT/WITH/EXPLAIN SQL queries are permitted.")
-    if ";" in inp.sql.strip().rstrip(";"):
-        raise ValueError("Multiple SQL statements are not allowed in database assertions.")
+    from tracecase.agent.engines.db_engine import validate_readonly_sql
+
+    query = validate_readonly_sql(inp.sql)
 
     db_file = Path(inp.db_path).resolve()
     if not db_file.exists():
@@ -423,7 +422,7 @@ async def _execute_db_assertion(inp: BaseModel, _ctx: ToolExecutionContext) -> B
     conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute(inp.sql).fetchmany(inp.max_rows)
+        rows = conn.execute(query).fetchmany(inp.max_rows)
         return DBAssertionOutput(
             row_count=len(rows),
             rows=[dict(r) for r in rows],

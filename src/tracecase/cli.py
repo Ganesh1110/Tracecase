@@ -1382,7 +1382,7 @@ def analyze(
         base_url = base_url or DEFAULT_AI_BASE_URL
         model = model or DEFAULT_AI_MODEL
 
-    prov = get_provider(chosen_provider, base_url=base_url, model=model)
+    prov = get_provider(chosen_provider, base_url=base_url, model=model, local_only=True)
     console.print(f"[bold cyan]Analyzing '{case.name}' with provider: {prov.name}[/bold cyan]")
 
     result = asyncio.run(analyze_testcase(case, prov))

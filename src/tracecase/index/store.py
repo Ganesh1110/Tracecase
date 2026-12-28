@@ -37,10 +37,17 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
                 total_steps INTEGER NOT NULL,
                 total_duration REAL NOT NULL,
                 file_path TEXT NOT NULL,
-                indexed_at TEXT NOT NULL
+                indexed_at TEXT NOT NULL,
+                project_id TEXT NOT NULL DEFAULT 'default_project'
             )
             """
         )
+        # Idempotent migration for existing corpus databases
+        existing_cols = {row[1] for row in con.execute("PRAGMA table_info(testcases)").fetchall()}
+        if "project_id" not in existing_cols:
+            con.execute(
+                "ALTER TABLE testcases ADD COLUMN project_id TEXT NOT NULL DEFAULT 'default_project'"
+            )
         con.execute(
             """
             CREATE VIRTUAL TABLE IF NOT EXISTS steps_fts USING fts5(
@@ -58,7 +65,12 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     return con
 
 
-def index_testcase(testcase: TestCase, file_path: Path, db_path: Path | str | None = None) -> None:
+def index_testcase(
+    testcase: TestCase,
+    file_path: Path,
+    db_path: Path | str | None = None,
+    project_id: str = "default_project",
+) -> None:
     """Index a single test case into relational table and FTS5 index."""
     con = init_db(db_path)
     now = datetime.now().isoformat()
@@ -71,8 +83,8 @@ def index_testcase(testcase: TestCase, file_path: Path, db_path: Path | str | No
             """
             INSERT INTO testcases (
                 id, name, start_url, browser, created_at,
-                total_steps, total_duration, file_path, indexed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                total_steps, total_duration, file_path, indexed_at, project_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 testcase.id,
@@ -84,6 +96,7 @@ def index_testcase(testcase: TestCase, file_path: Path, db_path: Path | str | No
                 testcase.total_duration,
                 str(Path(file_path).resolve()),
                 now,
+                project_id,
             ),
         )
 

@@ -8,7 +8,10 @@ or applied — every repair must be independently validated and remains reversib
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -104,6 +107,9 @@ class RepairProposal(BaseModel):
     approval_status: ApprovalStatus = "pending"
     version: int = 1
     rolled_back: bool = False
+    applied_to_path: str | None = None
+    applied_at: str | None = None
+    previous_step_selector: str | None = None
     created_at: str = Field(default_factory=lambda: datetime.now().isoformat())
     updated_at: str = Field(default_factory=lambda: datetime.now().isoformat())
 
@@ -229,6 +235,184 @@ class RepairHistoryStore:
             f"{proposal.validation_note} [ROLLED BACK]".strip()
         )
         return self.save(proposal), proposal.original_value
+
+
+def _resolve_repair_testcase_path(
+    proposal: RepairProposal,
+    testcase_path: Path | str | None = None,
+) -> Path:
+    if testcase_path is not None:
+        p = Path(testcase_path)
+        if not p.exists():
+            raise FileNotFoundError(f"Testcase file not found: {p}")
+        return p
+    if proposal.applied_to_path:
+        p = Path(proposal.applied_to_path)
+        if p.exists():
+            return p
+    from tracecase.ui.service import resolve_testcase_file
+
+    resolved, _ = resolve_testcase_file(proposal.testcase_id)
+    return Path(resolved)
+
+
+def _locate_target_step(tc_data: dict[str, Any], proposal: RepairProposal) -> dict[str, Any]:
+    steps = tc_data.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ValueError(f"Testcase '{proposal.testcase_id}' contains no steps.")
+    if proposal.step_number is not None:
+        for step in steps:
+            if isinstance(step, dict) and (
+                step.get("number") == proposal.step_number
+                or step.get("step_number") == proposal.step_number
+            ):
+                return step
+        idx = proposal.step_number - 1
+        if 0 <= idx < len(steps) and isinstance(steps[idx], dict):
+            return steps[idx]
+        raise ValueError(
+            f"Step {proposal.step_number} not found in testcase '{proposal.testcase_id}'."
+        )
+    for step in steps:
+        if isinstance(step, dict):
+            el = step.get("element") or {}
+            if isinstance(el, dict) and el.get("selector") == proposal.original_value:
+                return step
+    raise ValueError(
+        f"No step with original selector '{proposal.original_value}' found in testcase '{proposal.testcase_id}'."
+    )
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp_path.replace(path)
+
+
+def apply_repair_to_testcase(
+    repair_id: str,
+    *,
+    testcase_path: Path | str | None = None,
+    store: RepairHistoryStore | None = None,
+    require_validation: bool = False,
+) -> tuple[RepairProposal, Path]:
+    """Apply a selector repair to a real ``testcase.json`` file with atomic backup metadata."""
+    target_store = store or RepairHistoryStore()
+    proposal = target_store.get(repair_id)
+    if proposal is None:
+        raise FileNotFoundError(f"Repair '{repair_id}' not found.")
+    if require_validation and proposal.validation_status != "validated_pass":
+        raise ValueError(
+            f"Repair '{repair_id}' must pass independent validation before applying "
+            f"(current status: {proposal.validation_status})."
+        )
+    tc_path = _resolve_repair_testcase_path(proposal, testcase_path)
+    tc_data = json.loads(tc_path.read_text(encoding="utf-8"))
+    step = _locate_target_step(tc_data, proposal)
+    element = step.get("element")
+    if not isinstance(element, dict):
+        raise ValueError(f"Target step in '{tc_path}' has no element metadata.")
+
+    prev_selector = element.get("selector") or ""
+    element["selector"] = proposal.proposed_value
+    _write_json_atomic(tc_path, tc_data)
+
+    proposal.previous_step_selector = prev_selector
+    proposal.applied_to_path = str(tc_path.resolve())
+    proposal.applied_at = datetime.now().isoformat()
+    proposal.rolled_back = False
+    return target_store.save(proposal), tc_path
+
+
+def rollback_repair_on_testcase(
+    repair_id: str,
+    *,
+    testcase_path: Path | str | None = None,
+    store: RepairHistoryStore | None = None,
+) -> tuple[RepairProposal, Path]:
+    """Roll back a repair on the real ``testcase.json`` file and restore its original selector."""
+    target_store = store or RepairHistoryStore()
+    proposal = target_store.get(repair_id)
+    if proposal is None:
+        raise FileNotFoundError(f"Repair '{repair_id}' not found.")
+
+    tc_path = _resolve_repair_testcase_path(proposal, testcase_path)
+    tc_data = json.loads(tc_path.read_text(encoding="utf-8"))
+    step = _locate_target_step(tc_data, proposal)
+    element = step.get("element")
+    if not isinstance(element, dict):
+        raise ValueError(f"Target step in '{tc_path}' has no element metadata.")
+
+    restore_selector = proposal.previous_step_selector or proposal.original_value
+    element["selector"] = restore_selector
+    _write_json_atomic(tc_path, tc_data)
+
+    proposal.rolled_back = True
+    proposal.approval_status = "rejected"
+    proposal.validation_note = (
+        f"{proposal.validation_note} [ROLLED BACK on {tc_path.name}]".strip()
+    )
+    return target_store.save(proposal), tc_path
+
+
+ReplayValidationRunner = Callable[[Path], Awaitable[dict[str, Any]]]
+
+
+async def validate_repair_on_testcase(
+    repair_id: str,
+    *,
+    testcase_path: Path | str | None = None,
+    replay_runner: ReplayValidationRunner | None = None,
+    headless: bool = True,
+    store: RepairHistoryStore | None = None,
+) -> RepairProposal:
+    """Validate a repair against a temporary copy of the REAL ``testcase.json``.
+
+    Never mutates the original testcase during validation and never marks a repair
+    passed unless the replay actually exits with code 0 and status ``'passed'``.
+    """
+    target_store = store or RepairHistoryStore()
+    proposal = target_store.get(repair_id)
+    if proposal is None:
+        raise FileNotFoundError(f"Repair '{repair_id}' not found.")
+
+    tc_path = _resolve_repair_testcase_path(proposal, testcase_path)
+    tc_data = json.loads(tc_path.read_text(encoding="utf-8"))
+    step = _locate_target_step(tc_data, proposal)
+    element = step.get("element")
+    if not isinstance(element, dict):
+        raise ValueError(f"Target step in '{tc_path}' has no element metadata.")
+
+    with tempfile.TemporaryDirectory(prefix="tracecase_repair_val_") as tmp_dir:
+        tmp_tc_path = Path(tmp_dir) / tc_path.name
+        element["selector"] = proposal.proposed_value
+        tmp_tc_path.write_text(json.dumps(tc_data, indent=2), encoding="utf-8")
+
+        # Copy sibling assets (if any) minimally is not needed for replay JSON,
+        # but keep parent directory clean and isolated.
+        if replay_runner is not None:
+            outcome = await replay_runner(tmp_tc_path)
+            exit_code = int(outcome.get("exit_code", 1))
+            status_val = str(outcome.get("status", "failed")).lower()
+            note = str(outcome.get("note") or f"exit_code={exit_code}, status={status_val}")
+        else:
+            from tracecase.models import TestCase
+            from tracecase.replay.engine import ReplayEngine
+
+            try:
+                tc_model = TestCase.model_validate_json(tmp_tc_path.read_text(encoding="utf-8"))
+                engine = ReplayEngine(tc_model, headless=headless, heal=False)
+                result = await engine.run()
+                exit_code = int(getattr(result, "exit_code", 1))
+                status_val = str(getattr(result, "status", "failed")).lower()
+                note = f"Isolated replay finished: status={status_val}, exit_code={exit_code}"
+            except Exception as exc:
+                exit_code = 1
+                status_val = "error"
+                note = f"Isolated replay failed with error: {exc}"
+
+    passed = exit_code == 0 and status_val == "passed"
+    return target_store.record_validation_result(repair_id, passed=passed, note=note)
 
 
 def analyze_and_propose_repair(

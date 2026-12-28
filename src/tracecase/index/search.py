@@ -13,30 +13,52 @@ def search_testcases(
     query: str,
     db_path: Path | str | None = None,
     limit: int = 10,
+    project_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Search test cases using FTS5 BM25 match."""
+    """Search test cases using FTS5 BM25 match, optionally scoped to a project_id."""
     con = init_db(db_path)
     sanitized = query.replace('"', '""').strip()
     match_query = f'"{sanitized}"'
 
     cur = con.cursor()
-    cur.execute(
-        """
-        SELECT
-            t.id,
-            t.name,
-            t.start_url,
-            t.file_path,
-            snippet(steps_fts, 4, '[b]', '[/b]', '...', 10) as match_snippet,
-            bm25(steps_fts) as rank
-        FROM steps_fts
-        JOIN testcases t ON t.id = steps_fts.testcase_id
-        WHERE steps_fts MATCH ?
-        ORDER BY rank
-        LIMIT ?
-        """,
-        (match_query, limit),
-    )
+    if project_id is not None:
+        cur.execute(
+            """
+            SELECT
+                t.id,
+                t.name,
+                t.start_url,
+                t.file_path,
+                snippet(steps_fts, 4, '[b]', '[/b]', '...', 10) as match_snippet,
+                bm25(steps_fts) as rank,
+                t.project_id
+            FROM steps_fts
+            JOIN testcases t ON t.id = steps_fts.testcase_id
+            WHERE steps_fts MATCH ? AND t.project_id = ?
+            ORDER BY rank
+            LIMIT ?
+            """,
+            (match_query, project_id, limit),
+        )
+    else:
+        cur.execute(
+            """
+            SELECT
+                t.id,
+                t.name,
+                t.start_url,
+                t.file_path,
+                snippet(steps_fts, 4, '[b]', '[/b]', '...', 10) as match_snippet,
+                bm25(steps_fts) as rank,
+                t.project_id
+            FROM steps_fts
+            JOIN testcases t ON t.id = steps_fts.testcase_id
+            WHERE steps_fts MATCH ?
+            ORDER BY rank
+            LIMIT ?
+            """,
+            (match_query, limit),
+        )
 
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -53,6 +75,7 @@ def search_testcases(
                 "file_path": row[3],
                 "snippet": row[4],
                 "score": round(abs(row[5]), 3),
+                "project_id": row[6],
             }
         )
     con.close()

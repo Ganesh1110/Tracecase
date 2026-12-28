@@ -18,7 +18,7 @@ from tracecase.agent.models import (
     PlanStep,
 )
 from tracecase.agent.store import AgentTaskStore
-from tracecase.agent.tools.models import ToolExecutionContext
+from tracecase.agent.tools.models import ToolExecutionContext, make_approval_key
 from tracecase.agent.tools.registry import QAToolRegistry
 from tracecase.ai.models import Message
 from tracecase.ai.provider import Provider
@@ -381,7 +381,7 @@ class LocalQAAgentOrchestrator:
                 if self.approval_handler is not None:
                     approved = await self.approval_handler(pending, state)
                     if approved:
-                        ctx.approved_tools.add(tool_name)
+                        ctx.approved_call_keys.add(make_approval_key(tool_name, decision.arguments))
                         result = await self.tool_registry.invoke(tool_name, decision.arguments, ctx)
                     else:
                         state.status = "cancelled"

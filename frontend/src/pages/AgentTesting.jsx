@@ -132,7 +132,11 @@ export default function AgentTesting() {
         execution_mode: executionMode,
       });
       setLatestRun(runResult);
-      if (runResult.status === 'model_unavailable' || runResult.status === 'request_failed') {
+      if (
+        runResult.status === 'model_unavailable' ||
+        runResult.status === 'request_failed' ||
+        runResult.status === 'endpoint_blocked'
+      ) {
         setEvalError(
           `[${runResult.status}] ${runResult.error_message || 'Configured local model endpoint could not be reached.'}`
         );
@@ -220,7 +224,14 @@ export default function AgentTesting() {
     if (status === 'evaluation_completed') {
       return 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800';
     }
-    if (status === 'model_unavailable' || status === 'request_failed') {
+    if (status === 'simulated_demo') {
+      return 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800';
+    }
+    if (
+      status === 'model_unavailable' ||
+      status === 'request_failed' ||
+      status === 'endpoint_blocked'
+    ) {
       return 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800';
     }
     return 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800';

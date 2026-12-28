@@ -25,16 +25,21 @@ _FORBIDDEN_SQL_RE = re.compile(
 )
 
 
+_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+
+
 def validate_readonly_sql(sql: str) -> str:
     """Validate that a SQL assertion query is strictly single-statement read-only."""
-    cleaned = (sql or "").strip()
-    if not cleaned:
+    stripped = _SQL_BLOCK_COMMENT_RE.sub(" ", sql or "")
+    stripped = _SQL_LINE_COMMENT_RE.sub(" ", stripped).strip()
+    if not stripped:
         raise ValueError("SQL assertion query cannot be empty.")
-    if not _READ_ONLY_SQL_RE.match(cleaned) or _FORBIDDEN_SQL_RE.search(cleaned):
+    if not _READ_ONLY_SQL_RE.match(stripped) or _FORBIDDEN_SQL_RE.search(stripped):
         raise ValueError("Only read-only SELECT/WITH/EXPLAIN SQL assertions are permitted.")
-    if ";" in cleaned.rstrip(";"):
+    if ";" in stripped.rstrip(";"):
         raise ValueError("Multiple SQL statements are not permitted in database assertions.")
-    return cleaned.rstrip(";")
+    return stripped.rstrip(";")
 
 
 class DBAssertionResult(BaseModel):

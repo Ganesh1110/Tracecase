@@ -1438,6 +1438,19 @@ class AnalyzeRequest(BaseModel):
     mode: str | None = "summary"
 
 
+def _build_configured_provider(settings: dict[str, str] | None = None) -> Any:
+    """Instantiate the configured AI provider while enforcing the Local-Only policy setting."""
+    cfg = settings if settings is not None else get_settings()
+    local_only = cfg.get("ai_local_only", "true").lower() != "false"
+    return get_provider(
+        name=cfg.get("ai_provider", "ollama"),
+        base_url=cfg.get("ai_api_base"),
+        model=cfg.get("ai_model"),
+        api_key=cfg.get("ai_api_key"),
+        local_only=local_only,
+    )
+
+
 @router.post("/ai/analyze")
 async def analyze_case(
     testcase_id: str | None = None,
@@ -1453,12 +1466,7 @@ async def analyze_case(
     try:
         _, testcase = resolve_testcase_file(target_id)
         settings = get_settings()
-        provider = get_provider(
-            name=settings.get("ai_provider", "ollama"),
-            base_url=settings.get("ai_api_base"),
-            model=settings.get("ai_model"),
-            api_key=settings.get("ai_api_key"),
-        )
+        provider = _build_configured_provider(settings)
         result = await analyze_testcase(testcase, provider)
         raw = result.model_dump(mode="json")
         risk_score = min(100, len(result.risks) * 25 + len(result.annotations) * 10)
@@ -1489,13 +1497,13 @@ async def get_analyses_history(testcase_id: str) -> list[dict[str, Any]]:
 @router.post("/ai/chat")
 async def ai_chat(req: AIChatRequest) -> dict[str, Any]:
     """Conversational AI Assistant with context from the test repository."""
+    from tracecase.ai.runtime import ProviderRuntimeError
+
     settings = get_settings()
-    provider = get_provider(
-        name=settings.get("ai_provider", "ollama"),
-        base_url=settings.get("ai_api_base"),
-        model=settings.get("ai_model"),
-        api_key=settings.get("ai_api_key"),
-    )
+    try:
+        provider = _build_configured_provider(settings)
+    except ProviderRuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     # Search corpus if query resembles a search or needs test context
     corpus_matches = []
@@ -1604,12 +1612,7 @@ async def api_suggest_assertions(req: SuggestAssertionsRequest) -> dict[str, Any
     try:
         _, testcase = resolve_testcase_file(req.testcase_id)
         settings = get_settings()
-        provider = get_provider(
-            name=settings.get("ai_provider", "ollama"),
-            base_url=settings.get("ai_api_base"),
-            model=settings.get("ai_model"),
-            api_key=settings.get("ai_api_key"),
-        )
+        provider = _build_configured_provider(settings)
         res = await suggest_assertions(testcase, provider)
         return res.model_dump(mode="json")
     except FileNotFoundError as exc:
@@ -1789,12 +1792,7 @@ async def api_failure_analysis(req: FailureAnalysisRequest) -> dict[str, Any]:
         )
     try:
         settings = get_settings()
-        provider = get_provider(
-            name=settings.get("ai_provider", "ollama"),
-            base_url=settings.get("ai_api_base"),
-            model=settings.get("ai_model"),
-            api_key=settings.get("ai_api_key"),
-        )
+        provider = _build_configured_provider(settings)
         result = await analyze_execution_failure(run, provider)
         return result.model_dump(mode="json")
     except Exception as exc:
@@ -1810,12 +1808,7 @@ async def api_generate_variations(req: GenerateVariationsRequest) -> list[dict[s
     try:
         _, testcase = resolve_testcase_file(req.testcase_id)
         settings = get_settings()
-        provider = get_provider(
-            name=settings.get("ai_provider", "ollama"),
-            base_url=settings.get("ai_api_base"),
-            model=settings.get("ai_model"),
-            api_key=settings.get("ai_api_key"),
-        )
+        provider = _build_configured_provider(settings)
         variations = await generate_smart_variations(
             testcase,
             strategies=req.strategies,  # type: ignore
@@ -4151,8 +4144,15 @@ async def get_agent_suites(project_id: str = "default_project") -> list[dict[str
 @router.post("/agents/suites")
 async def create_agent_suite(req: AgentSuiteCreateRequest) -> dict[str, Any]:
     """Create or update agent test suite."""
+    from tracecase.ai.runtime import ProviderRuntimeError
+
     try:
         return save_agent_suite(req.model_dump())
+    except ProviderRuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -4253,12 +4253,14 @@ async def run_agent_playground(req: AgentPlaygroundRequest) -> dict[str, Any]:
     system_prompt = req.system_prompt if req.system_prompt is not None else (suite.get("system_prompt") if suite else "")
 
     if req.execution_mode == "live":
+        eff_local_only = get_settings().get("ai_local_only", "true").lower() != "false"
         call_result = call_local_agent_endpoint(
             endpoint_url=endpoint_url or "",
             model_name=model_name or "llama3",
             system_prompt=system_prompt or "",
             prompt_input=req.prompt,
             target_type=target_type or "ollama",
+            local_only=eff_local_only,
         )
     else:
         sim_text, sim_tools = simulate_agent_response("guardrails", req.prompt)
@@ -4312,6 +4314,359 @@ async def get_agent_run_endpoint(run_id: str) -> dict[str, Any]:
     if not run_data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation run not found")
     return run_data
+
+
+# ---------------------------------------------------------------------------
+# Integrated Local QA Agent Orchestrator, Knowledge, Engines & Healing API
+# ---------------------------------------------------------------------------
+
+class AgentTaskCreateRequest(BaseModel):
+    objective: str
+    project_id: str = "default_project"
+    allowed_tools: list[str] | None = None
+    max_iterations: int = Field(default=12, ge=1, le=50)
+    max_replans: int = Field(default=3, ge=0, le=10)
+    require_approval_for: list[str] = Field(default_factory=lambda: ["sensitive"])
+
+
+class AgentTaskApprovalRequest(BaseModel):
+    approved: bool
+    reason: str = ""
+
+
+class AgentDBAssertionRequest(BaseModel):
+    engine: str = "sqlite"
+    connection_uri: str
+    sql: str
+    max_rows: int = Field(default=20, ge=1, le=200)
+    expected_min_rows: int | None = None
+    expected_max_rows: int | None = None
+
+
+class AgentJourneyRunRequest(BaseModel):
+    journey_name: str
+    steps: list[dict[str, Any]]
+    initial_variables: dict[str, Any] = Field(default_factory=dict)
+    stop_on_failure: bool = True
+
+
+class RepairDecisionRequest(BaseModel):
+    reason: str = ""
+    testcase_path: str | None = None
+
+
+def _get_agent_task_store() -> Any:
+    from tracecase.agent.store import AgentTaskStore
+
+    return AgentTaskStore()
+
+
+def _get_repair_store() -> Any:
+    from tracecase.agent.healing import RepairHistoryStore
+
+    return RepairHistoryStore()
+
+
+def _get_knowledge_retriever() -> Any:
+    from tracecase.agent.knowledge import LocalQAKnowledgeRetriever
+    from tracecase.index.store import DEFAULT_DB_PATH
+    from tracecase.ui.db import DEFAULT_STUDIO_DB_PATH
+
+    return LocalQAKnowledgeRetriever(
+        corpus_db=DEFAULT_DB_PATH,
+        studio_db=DEFAULT_STUDIO_DB_PATH,
+    )
+
+
+@router.get("/agent/tasks")
+async def list_orchestrator_tasks() -> list[dict[str, Any]]:
+    """List persisted autonomous QA agent tasks."""
+    store = _get_agent_task_store()
+    return [t.model_dump(mode="json") for t in store.list_tasks()]
+
+
+@router.get("/agent/tasks/{task_id}")
+async def get_orchestrator_task(task_id: str) -> dict[str, Any]:
+    """Retrieve full state, plan, observations, and audit trail for an agent task."""
+    store = _get_agent_task_store()
+    task = store.load(task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Agent task '{task_id}' not found")
+    return task.model_dump(mode="json")
+
+
+@router.post("/agent/tasks")
+async def create_and_run_orchestrator_task(req: AgentTaskCreateRequest) -> dict[str, Any]:
+    """Create and execute a bounded QA agent task using the local orchestrator and tool registry."""
+    from tracecase.agent.orchestrator import LocalQAAgentOrchestrator
+    from tracecase.agent.tools.builtin import create_default_tool_registry
+    from tracecase.agent.tools.models import ToolExecutionContext, ToolPermission
+    from tracecase.ai.runtime import ProviderRuntimeError
+
+    settings = get_settings()
+    try:
+        provider = _build_configured_provider(settings)
+    except ProviderRuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    require_perms: set[ToolPermission] = set()
+    for p in req.require_approval_for:
+        try:
+            require_perms.add(ToolPermission(p))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown ToolPermission: '{p}'",
+            ) from exc
+
+    registry = create_default_tool_registry()
+    store = _get_agent_task_store()
+    orch = LocalQAAgentOrchestrator(
+        provider=provider,
+        tool_registry=registry,
+        task_store=store,
+    )
+    ctx = ToolExecutionContext(
+        project_id=req.project_id,
+        allowed_tools=set(req.allowed_tools) if req.allowed_tools is not None else None,
+        require_approval_for=require_perms,
+    )
+    state = await orch.run(
+        req.objective,
+        context=ctx,
+        max_iterations=req.max_iterations,
+        max_replans=req.max_replans,
+    )
+    return state.model_dump(mode="json")
+
+
+@router.post("/agent/tasks/{task_id}/approve")
+async def approve_orchestrator_task(task_id: str, req: AgentTaskApprovalRequest) -> dict[str, Any]:
+    """Approve or deny a pending tool call (bound to exact tool+arguments) and resume task."""
+    from tracecase.agent.orchestrator import LocalQAAgentOrchestrator
+    from tracecase.agent.tools.builtin import create_default_tool_registry
+    from tracecase.agent.tools.models import ToolExecutionContext, make_approval_key
+    from tracecase.ai.runtime import ProviderRuntimeError
+
+    store = _get_agent_task_store()
+    state = store.load(task_id)
+    if state is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Agent task '{task_id}' not found")
+    if state.status != "awaiting_approval" or state.pending_approval is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Task '{task_id}' is not awaiting approval (status={state.status}).",
+        )
+
+    pending = state.pending_approval
+    if not req.approved:
+        state.status = "cancelled"
+        state.pending_approval = None
+        state.error = req.reason or f"Human denied approval for tool '{pending.tool_name}'."
+        store.save(state)
+        return state.model_dump(mode="json")
+
+    settings = get_settings()
+    try:
+        provider = _build_configured_provider(settings)
+    except ProviderRuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    ctx = ToolExecutionContext(
+        run_id=state.task_id,
+        project_id=state.project_id,
+        approved_call_keys={make_approval_key(pending.tool_name, pending.arguments)},
+    )
+    orch = LocalQAAgentOrchestrator(
+        provider=provider,
+        tool_registry=create_default_tool_registry(),
+        task_store=store,
+    )
+    updated = await orch.run(
+        state.objective,
+        context=ctx,
+        resume_state=state,
+    )
+    return updated.model_dump(mode="json")
+
+
+@router.post("/agent/tasks/{task_id}/cancel")
+async def cancel_orchestrator_task(task_id: str) -> dict[str, Any]:
+    """Mark a persisted agent task as cancelled."""
+    store = _get_agent_task_store()
+    state = store.load(task_id)
+    if state is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Agent task '{task_id}' not found")
+    if state.status in ("completed", "failed", "cancelled"):
+        return state.model_dump(mode="json")
+    state.status = "cancelled"
+    state.pending_approval = None
+    state.error = "Cancelled by user via Studio API."
+    store.save(state)
+    return state.model_dump(mode="json")
+
+
+@router.get("/agent/knowledge/search")
+async def search_agent_knowledge(
+    query: str = Query(..., min_length=1),
+    project_id: str = Query("default_project"),
+    environment: str = Query("default"),
+    limit: int = Query(10, ge=1, le=50),
+) -> dict[str, Any]:
+    """Query local QA knowledge retriever with strict project and environment isolation."""
+    retriever = _get_knowledge_retriever()
+    bundle = retriever.retrieve(
+        query,
+        project_id=project_id,
+        environment=environment,
+        limit=limit,
+    )
+    return bundle.model_dump(mode="json")
+
+
+@router.post("/agent/engines/api")
+async def run_agent_api_engine(spec_payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute a REST or GraphQL APIRequestSpec through the unified API engine."""
+    from tracecase.agent.engines.api_engine import APIRequestSpec, execute_api_spec
+
+    try:
+        spec = APIRequestSpec.model_validate(spec_payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    result = await execute_api_spec(spec)
+    return result.model_dump(mode="json")
+
+
+@router.post("/agent/engines/db")
+async def run_agent_db_engine(req: AgentDBAssertionRequest) -> dict[str, Any]:
+    """Execute a strictly read-only database assertion via multi-DB engine adapter."""
+    from tracecase.agent.engines.db_engine import get_database_adapter
+
+    try:
+        adapter = get_database_adapter(req.engine)  # type: ignore[arg-type]
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    result = adapter.execute_assertion(
+        req.connection_uri,
+        req.sql,
+        max_rows=req.max_rows,
+        expected_min_rows=req.expected_min_rows,
+        expected_max_rows=req.expected_max_rows,
+    )
+    return result.model_dump(mode="json")
+
+
+@router.post("/agent/engines/journey")
+async def run_agent_journey_engine(req: AgentJourneyRunRequest) -> dict[str, Any]:
+    """Execute a unified UI/API/DB journey."""
+    from tracecase.agent.engines.journey import JourneyStep, UnifiedJourneyRunner
+
+    try:
+        steps = [JourneyStep.model_validate(s) for s in req.steps]
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    runner = UnifiedJourneyRunner()
+    result = await runner.run(
+        req.journey_name,
+        steps,
+        initial_variables=req.initial_variables,
+        stop_on_failure=req.stop_on_failure,
+    )
+    return result.model_dump(mode="json")
+
+
+@router.get("/agent/repairs")
+async def list_agent_repairs(testcase_id: str | None = Query(None)) -> list[dict[str, Any]]:
+    """List persisted healing repair proposals."""
+    store = _get_repair_store()
+    return [r.model_dump(mode="json") for r in store.list_repairs(testcase_id=testcase_id)]
+
+
+@router.post("/agent/repairs/{repair_id}/validate")
+async def validate_agent_repair(
+    repair_id: str,
+    req: RepairDecisionRequest = RepairDecisionRequest(),
+) -> dict[str, Any]:
+    """Validate a repair proposal against an isolated copy of the real testcase."""
+    from tracecase.agent.healing import validate_repair_on_testcase
+
+    try:
+        proposal = await validate_repair_on_testcase(
+            repair_id,
+            testcase_path=req.testcase_path,
+            store=_get_repair_store(),
+        )
+        return proposal.model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/agent/repairs/{repair_id}/apply")
+async def apply_agent_repair(
+    repair_id: str,
+    req: RepairDecisionRequest = RepairDecisionRequest(),
+) -> dict[str, Any]:
+    """Apply a validated repair to its real testcase.json file."""
+    from tracecase.agent.healing import apply_repair_to_testcase
+
+    try:
+        proposal, path = apply_repair_to_testcase(
+            repair_id,
+            testcase_path=req.testcase_path,
+            store=_get_repair_store(),
+            require_validation=True,
+        )
+        return {"repair": proposal.model_dump(mode="json"), "testcase_path": str(path)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/agent/repairs/{repair_id}/approve")
+async def approve_agent_repair(repair_id: str) -> dict[str, Any]:
+    """Approve a repair that has passed independent validation."""
+    try:
+        return _get_repair_store().approve_repair(repair_id).model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/agent/repairs/{repair_id}/reject")
+async def reject_agent_repair(
+    repair_id: str,
+    req: RepairDecisionRequest = RepairDecisionRequest(),
+) -> dict[str, Any]:
+    """Reject a repair proposal."""
+    try:
+        return _get_repair_store().reject_repair(repair_id, reason=req.reason).model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/agent/repairs/{repair_id}/rollback")
+async def rollback_agent_repair(
+    repair_id: str,
+    req: RepairDecisionRequest = RepairDecisionRequest(),
+) -> dict[str, Any]:
+    """Roll back a repair on its real testcase.json file."""
+    from tracecase.agent.healing import rollback_repair_on_testcase
+
+    try:
+        proposal, path = rollback_repair_on_testcase(
+            repair_id,
+            testcase_path=req.testcase_path,
+            store=_get_repair_store(),
+        )
+        return {"repair": proposal.model_dump(mode="json"), "testcase_path": str(path)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 

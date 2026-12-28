@@ -9,12 +9,25 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from tracecase.agent.knowledge import redact_secrets
 from tracecase.agent.tools.models import (
     ToolAuditRecord,
     ToolExecutionContext,
     ToolExecutionResult,
     ToolPermission,
+    make_approval_key,
 )
+
+
+def _sanitize_audit_value(value: Any) -> Any:
+    if isinstance(value, str):
+        clean, _ = redact_secrets(value)
+        return clean
+    if isinstance(value, dict):
+        return {k: _sanitize_audit_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_audit_value(v) for v in value]
+    return value
 
 ToolHandler = Callable[[BaseModel, ToolExecutionContext], Awaitable[BaseModel]]
 
@@ -112,7 +125,7 @@ class QAToolRegistry:
                 run_id=ctx.run_id,
                 tool_name=tool_name,
                 permission=permission,
-                arguments=arguments,
+                arguments=_sanitize_audit_value(arguments),
                 status=status,
                 duration_ms=duration_ms,
                 untrusted_content=untrusted,
@@ -189,25 +202,36 @@ class QAToolRegistry:
                 permission=tool.permission,
             )
 
-        # Approval gate check
-        if tool.permission in ctx.require_approval_for and tool.name not in ctx.approved_tools:
-            err = f"Tool '{tool.name}' requires human approval (permission: {tool.permission.value})."
-            self._record_audit(
-                ctx=ctx,
-                tool_name=tool.name,
-                permission=tool.permission,
-                arguments=args_dict,
-                status="approval_required",
-                duration_ms=0.0,
-                untrusted=False,
-                error=err,
-            )
-            return ToolExecutionResult(
-                tool_name=tool.name,
-                status="approval_required",
-                error=err,
-                permission=tool.permission,
-            )
+        # Approval gate check (prefer argument-scoped approval keys, consume on use by default)
+        if tool.permission in ctx.require_approval_for:
+            call_key = make_approval_key(tool.name, args_dict)
+            if call_key in ctx.approved_call_keys:
+                if ctx.consume_approval:
+                    ctx.approved_call_keys.discard(call_key)
+            elif tool.name in ctx.approved_tools:
+                if ctx.consume_approval:
+                    ctx.approved_tools.discard(tool.name)
+            else:
+                err = (
+                    f"Tool '{tool.name}' requires human approval "
+                    f"(permission: {tool.permission.value}, call_key: {call_key})."
+                )
+                self._record_audit(
+                    ctx=ctx,
+                    tool_name=tool.name,
+                    permission=tool.permission,
+                    arguments=args_dict,
+                    status="approval_required",
+                    duration_ms=0.0,
+                    untrusted=False,
+                    error=err,
+                )
+                return ToolExecutionResult(
+                    tool_name=tool.name,
+                    status="approval_required",
+                    error=err,
+                    permission=tool.permission,
+                )
 
         # Budget check
         current_count = self._call_counts.get(ctx.run_id, 0)

@@ -184,7 +184,12 @@ class LocalQAKnowledgeRetriever:
         try:
             from tracecase.index.search import search_testcases
 
-            hits = search_testcases(query, db_path=self.corpus_db, limit=limit)
+            hits = search_testcases(
+                query,
+                db_path=self.corpus_db,
+                limit=limit,
+                project_id=project_id,
+            )
         except Exception:
             return []
         items: list[KnowledgeItem] = []
@@ -222,11 +227,13 @@ class LocalQAKnowledgeRetriever:
             try:
                 rows = conn.execute(
                     """
-                    SELECT id, testcase_id, testcase_name, status, error_message, started_at
+                    SELECT id, project_id, testcase_id, testcase_name, status, error_message, started_at
                     FROM execution_runs
+                    WHERE project_id = ?
                     ORDER BY started_at DESC
                     LIMIT 50
-                    """
+                    """,
+                    (project_id,),
                 ).fetchall()
             finally:
                 conn.close()
@@ -316,6 +323,10 @@ class LocalQAKnowledgeRetriever:
                 )
             )
 
+        # Final strict project & environment isolation barrier across all sources
+        candidates = [
+            c for c in candidates if c.project_id == project_id and c.environment == environment
+        ]
         candidates.sort(key=lambda i: i.score, reverse=True)
         selected = candidates[:limit]
 

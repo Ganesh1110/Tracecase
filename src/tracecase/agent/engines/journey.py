@@ -85,14 +85,19 @@ class UnifiedJourneyRunner:
                     try:
                         cfg = interpolate_vars(step.config, variables)
                         out = await self.ui_handler(cfg, variables)
-                        ok = bool(out.get("passed", True))
+                        # Fail closed: require explicit passed=True from UI handler
+                        ok = isinstance(out, dict) and out.get("passed") is True
                         res = JourneyStepResult(
                             name=step.name,
                             kind="ui",
                             status="passed" if ok else "failed",
                             latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                            output=out,
-                            error=out.get("error"),
+                            output=out if isinstance(out, dict) else {"result": out},
+                            error=(
+                                out.get("error")
+                                if isinstance(out, dict) and out.get("error")
+                                else (None if ok else "UI handler did not report explicit passed=True.")
+                            ),
                         )
                     except Exception as exc:
                         res = JourneyStepResult(

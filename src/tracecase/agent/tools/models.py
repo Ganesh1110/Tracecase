@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+def make_approval_key(tool_name: str, arguments: dict[str, Any] | None = None) -> str:
+    """Compute a deterministic fingerprint binding an approval to exact tool name and arguments."""
+    canonical = json.dumps(arguments or {}, sort_keys=True, ensure_ascii=False, default=str)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    return f"{tool_name}:{digest}"
 
 
 class ToolPermission(StrEnum):
@@ -46,6 +55,8 @@ class ToolExecutionContext(BaseModel):
         default_factory=lambda: {ToolPermission.SENSITIVE}
     )
     approved_tools: set[str] = Field(default_factory=set)
+    approved_call_keys: set[str] = Field(default_factory=set)
+    consume_approval: bool = True
     budget: ToolBudget = Field(default_factory=ToolBudget)
     metadata: dict[str, Any] = Field(default_factory=dict)
 

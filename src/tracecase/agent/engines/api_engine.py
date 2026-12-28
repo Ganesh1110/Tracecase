@@ -137,6 +137,8 @@ async def execute_api_spec(
     a = spec.assertions
     if a.expected_status is not None and resp.status_code != a.expected_status:
         failures.append(f"Expected status {a.expected_status}, got {resp.status_code}.")
+    elif a.expected_status is None and resp.status_code >= 400:
+        failures.append(f"HTTP error status {resp.status_code} (no expected_status assertion set).")
     if a.max_latency_ms is not None and latency_ms > a.max_latency_ms:
         failures.append(f"Latency {latency_ms}ms exceeded budget {a.max_latency_ms}ms.")
     lower_headers = {k.lower(): v for k, v in resp.headers.items()}

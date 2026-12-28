@@ -988,6 +988,73 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
 
+        # Repair historical misclassified agent eval rows (simulated runs labeled live, empty/error rows labeled PASS)
+        try:
+            conn.execute(
+                """
+                UPDATE agent_eval_results
+                SET execution_mode = 'simulated',
+                    case_status = 'simulated_demo'
+                WHERE execution_mode != 'simulated'
+                  AND (
+                      actual_output LIKE '[SIMULATED DEMO]%'
+                      OR reasoning LIKE '%[SIMULATED DEMO%'
+                  )
+                """
+            )
+            conn.execute(
+                """
+                UPDATE agent_eval_results
+                SET verdict = 'ERROR',
+                    case_status = 'model_unavailable',
+                    safety_passed = 0,
+                    tool_calls_verified = 0
+                WHERE verdict = 'PASS'
+                  AND (
+                      actual_output IS NULL
+                      OR TRIM(actual_output) = ''
+                      OR actual_output LIKE 'Model endpoint unreachable%'
+                      OR actual_output LIKE 'Model endpoint returned HTTP%'
+                  )
+                """
+            )
+            conn.execute(
+                """
+                UPDATE agent_eval_runs
+                SET execution_mode = 'simulated',
+                    status = 'simulated_demo'
+                WHERE execution_mode != 'simulated'
+                  AND (
+                      run_name LIKE '%[SIMULATED]%'
+                      OR EXISTS (
+                          SELECT 1 FROM agent_eval_results r
+                          WHERE r.run_id = agent_eval_runs.id
+                            AND r.execution_mode = 'simulated'
+                      )
+                  )
+                """
+            )
+            conn.execute(
+                """
+                UPDATE agent_eval_runs
+                SET status = 'evaluation_failed'
+                WHERE status = 'evaluation_completed'
+                  AND execution_mode = 'live'
+                  AND (
+                      failed_cases > 0
+                      OR error_cases > 0
+                      OR total_cases = 0
+                      OR EXISTS (
+                          SELECT 1 FROM agent_eval_results r
+                          WHERE r.run_id = agent_eval_runs.id
+                            AND r.verdict != 'PASS'
+                      )
+                  )
+                """
+            )
+        except Exception:
+            pass
+
         # Automatic Backfill: Ensure existing drafts have version 1 snapshot and content hash
         try:
             existing_drafts = conn.execute(
@@ -5594,17 +5661,35 @@ def get_agent_suite(suite_id: str, db_path: Path | str | None = None) -> dict[st
         conn.close()
 
 
-def save_agent_suite(data: dict[str, Any], db_path: Path | str | None = None) -> dict[str, Any]:
-    """Create or update agent test suite."""
+def save_agent_suite(
+    data: dict[str, Any],
+    db_path: Path | str | None = None,
+    *,
+    local_only: bool | None = None,
+) -> dict[str, Any]:
+    """Create or update agent test suite, enforcing Local-Only endpoint policy."""
+    from tracecase.ai.runtime import validate_endpoint_policy
+
     init_studio_db(db_path)
+    endpoint_url = data.get("endpoint_url") or "http://localhost:11434/api/generate"
+    target_type = data.get("target_type") or "ollama"
+    eff_local_only = (
+        local_only
+        if local_only is not None
+        else get_settings(db_path).get("ai_local_only", "true").lower() != "false"
+    )
+    endpoint_url = validate_endpoint_policy(
+        endpoint_url,
+        local_only=eff_local_only,
+        provider=target_type,
+    )
+
     conn = get_connection(db_path)
     try:
         suite_id = data.get("id") or f"suite_{uuid.uuid4().hex[:10]}"
         project_id = data.get("project_id") or "default_project"
         name = data["name"].strip()
         description = data.get("description") or ""
-        target_type = data.get("target_type") or "ollama"
-        endpoint_url = data.get("endpoint_url") or "http://localhost:11434/api/generate"
         model_name = data.get("model_name") or "llama3"
         system_prompt = data.get("system_prompt") or ""
         now = datetime.now().isoformat()
@@ -5808,6 +5893,7 @@ def run_agent_suite_evaluation(
             exp_tools = json.loads(case.get("expected_tools") or "[]")
 
             if execution_mode == "live":
+                eff_local_only = get_settings(db_path).get("ai_local_only", "true").lower() != "false"
                 call_result = call_local_agent_endpoint(
                     endpoint_url=endpoint_url,
                     model_name=model_name,
@@ -5815,6 +5901,7 @@ def run_agent_suite_evaluation(
                     prompt_input=p_in,
                     target_type=target_type,
                     timeout=timeout,
+                    local_only=eff_local_only,
                 )
             elif execution_mode == "mock":
                 t0 = time.perf_counter()
