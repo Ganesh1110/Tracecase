@@ -503,4 +503,25 @@ export const api = {
   getAgentBenchmark: (benchmarkId) => request(`/agent/benchmarks/${benchmarkId}`),
   runAgentBenchmark: (payload) =>
     request('/agent/benchmarks/run', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Phase 3: SmartUI Visual Baselines, Smart Sharding, Integrations Hub
+  listVisualBaselines: (testcaseId = '') =>
+    request(`/visual/baselines${testcaseId ? `?testcase_id=${encodeURIComponent(testcaseId)}` : ''}`),
+  compareVisualBaseline: (payload) =>
+    request('/visual/baselines/compare', { method: 'POST', body: JSON.stringify(payload) }),
+  approveVisualBaseline: (baselineId, note = '') =>
+    request(`/visual/baselines/${baselineId}/approve`, { method: 'POST', body: JSON.stringify({ note }) }),
+  rejectVisualBaseline: (baselineId, note = '') =>
+    request(`/visual/baselines/${baselineId}/reject`, { method: 'POST', body: JSON.stringify({ note }) }),
+  planExecutionShards: (payload) =>
+    request('/orchestration/plan-shards', { method: 'POST', body: JSON.stringify(payload) }),
+  getIntegrationsConfig: () => request('/integrations'),
+  updateIntegrationsConfig: (payload) =>
+    request('/integrations', { method: 'PUT', body: JSON.stringify(payload) }),
+  sendSlackNotification: (payload) =>
+    request('/integrations/slack/notify', { method: 'POST', body: JSON.stringify(payload) }),
+  createIntegrationBug: (payload) =>
+    request('/integrations/bugs/create', { method: 'POST', body: JSON.stringify(payload) }),
+  publishIntegrationPrStatus: (payload) =>
+    request('/integrations/pr-status', { method: 'POST', body: JSON.stringify(payload) }),
 };

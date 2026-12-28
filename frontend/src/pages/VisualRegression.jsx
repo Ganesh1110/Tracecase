@@ -8,8 +8,25 @@ export function VisualRegression() {
   const [candidate, setCandidate] = useState('');
   const [threshold, setThreshold] = useState(0.1);
   const [result, setResult] = useState(null);
+  const [baselineRecord, setBaselineRecord] = useState(null);
+  const [sliderPos, setSliderPos] = useState(50);
+  const [maskRegion, setMaskRegion] = useState('');
   const [loading, setLoading] = useState(false);
   const { showToast } = useToast();
+
+  const parseIgnoreRegions = () => {
+    if (!maskRegion.trim()) return [];
+    // Format: x,y,width,height (one per line)
+    return maskRegion
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [x, y, width, height] = line.split(',').map((v) => parseInt(v.trim(), 10));
+        return { x, y, width, height, label: 'masked' };
+      })
+      .filter((r) => !Number.isNaN(r.x) && !Number.isNaN(r.y) && r.width > 0 && r.height > 0);
+  };
 
   const handleCompare = async (e) => {
     e.preventDefault();
@@ -19,17 +36,34 @@ export function VisualRegression() {
     }
     try {
       setLoading(true);
-      const res = await api.compareVisual({
-        baseline: baseline.trim(),
-        candidate: candidate.trim(),
-        threshold: parseFloat(threshold),
+      const res = await api.compareVisualBaseline({
+        name: 'studio_compare',
+        baseline_path: baseline.trim(),
+        candidate_path: candidate.trim(),
+        threshold_percent: parseFloat(threshold) * 100,
+        ignore_regions: parseIgnoreRegions(),
       });
-      setResult(res);
+      setBaselineRecord(res.baseline);
+      setResult(res.diff);
       showToast('Visual diff comparison completed!', 'success');
     } catch (err) {
       showToast('Diff comparison failed: ' + err.message, 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleBaselineDecision = async (decision) => {
+    if (!baselineRecord) return;
+    try {
+      const updated =
+        decision === 'approve'
+          ? await api.approveVisualBaseline(baselineRecord.baseline_id, 'Approved in Studio')
+          : await api.rejectVisualBaseline(baselineRecord.baseline_id, 'Rejected in Studio');
+      setBaselineRecord(updated);
+      showToast(`Baseline ${decision}d.`, 'success');
+    } catch (err) {
+      showToast(`Failed to ${decision} baseline: ${err.message}`, 'error');
     }
   };
 
@@ -76,6 +110,19 @@ export function VisualRegression() {
           </div>
         </div>
 
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+            Ignore / Mask Regions (optional: x,y,width,height per line)
+          </label>
+          <textarea
+            rows={2}
+            placeholder="e.g. 0,0,200,50"
+            value={maskRegion}
+            onChange={(e) => setMaskRegion(e.target.value)}
+            className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono"
+          />
+        </div>
+
         <div className="flex items-center justify-between pt-2">
           <div className="flex items-center gap-3">
             <label className="text-xs font-semibold text-slate-500">
@@ -105,8 +152,8 @@ export function VisualRegression() {
 
       {result && (
         <div className="p-6 rounded-2xl border border-slate-200 dark:border-surface-borderDark bg-white dark:bg-surface-cardDark shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-3">
               <span
                 className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
                   result.passed
@@ -117,9 +164,72 @@ export function VisualRegression() {
                 {result.passed ? 'Visual Match Passed' : 'Visual Mismatch Detected'}
               </span>
               <span className="text-xs text-slate-500 font-mono">
-                Diff: {(result.diff_percent * 100).toFixed(2)}% (Tolerance: {(threshold * 100).toFixed(0)}%)
+                Diff: {Number(result.diff_percentage ?? 0).toFixed(2)}% | Masked: {result.masked_pixels ?? 0} px
               </span>
+              {baselineRecord && (
+                <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  Baseline: {baselineRecord.status}
+                </span>
+              )}
             </div>
+
+            {baselineRecord && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleBaselineDecision('approve')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
+                >
+                  Approve Baseline
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBaselineDecision('reject')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white"
+                >
+                  Reject
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Interactive Side-by-Side Comparison Slider */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Baseline</span>
+              <span className="font-mono">Split: {sliderPos}%</span>
+              <span>Candidate</span>
+            </div>
+            <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 h-[360px] select-none">
+              <img
+                src={`/api/diff/image?path=${encodeURIComponent(result.candidate_path)}`}
+                alt="Candidate"
+                className="absolute inset-0 w-full h-full object-contain"
+              />
+              <div
+                className="absolute inset-0 overflow-hidden"
+                style={{ width: `${sliderPos}%` }}
+              >
+                <img
+                  src={`/api/diff/image?path=${encodeURIComponent(result.baseline_path)}`}
+                  alt="Baseline"
+                  className="w-full h-full object-contain max-w-none"
+                />
+              </div>
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-brand-500 shadow"
+                style={{ left: `${sliderPos}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={sliderPos}
+              onChange={(e) => setSliderPos(Number(e.target.value))}
+              aria-label="Comparison slider"
+              className="w-full"
+            />
           </div>
 
           {result.diff_path && (
@@ -127,7 +237,7 @@ export function VisualRegression() {
               <img
                 src={`/api/diff/image?path=${encodeURIComponent(result.diff_path)}`}
                 alt="Visual Difference Overlay"
-                className="max-h-[500px] object-contain"
+                className="max-h-[420px] object-contain"
               />
             </div>
           )}

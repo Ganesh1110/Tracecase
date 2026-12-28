@@ -4844,4 +4844,178 @@ async def run_local_benchmark_endpoint(req: LocalModelBenchmarkRequest) -> dict[
     return report.model_dump(mode="json")
 
 
+# ---------------------------------------------------------------------------
+# Phase 3: SmartUI Visual Baselines, HyperExecute Sharding, Integrations Hub
+# ---------------------------------------------------------------------------
+
+
+class VisualBaselineCompareRequest(BaseModel):
+    name: str = "visual_check"
+    testcase_id: str = "default"
+    baseline_path: str
+    candidate_path: str
+    diff_output_path: str | None = None
+    threshold_percent: float = 0.1
+    ignore_regions: list[dict[str, Any]] = Field(default_factory=list)
+    baseline_dom: dict[str, dict[str, Any]] | None = None
+    candidate_dom: dict[str, dict[str, Any]] | None = None
+
+
+class VisualBaselineDecisionRequest(BaseModel):
+    note: str = ""
+
+
+class ShardPlanRequest(BaseModel):
+    testcase_ids: list[str]
+    num_shards: int = Field(default=2, ge=1, le=64)
+    historical_durations_ms: dict[str, float] = Field(default_factory=dict)
+
+
+class SlackNotifyRequest(BaseModel):
+    title: str
+    message: str
+    status: str = "info"
+    details_url: str | None = None
+
+
+@router.get("/visual/baselines")
+async def list_visual_baselines(testcase_id: str | None = Query(None)) -> list[dict[str, Any]]:
+    from tracecase.replay.visual import VisualBaselineStore
+
+    return [b.model_dump(mode="json") for b in VisualBaselineStore().list_baselines(testcase_id=testcase_id)]
+
+
+@router.post("/visual/baselines/compare")
+async def compare_visual_baseline_endpoint(req: VisualBaselineCompareRequest) -> dict[str, Any]:
+    from tracecase.replay.visual import (
+        IgnoreRegion,
+        VisualBaselineRecord,
+        VisualBaselineStore,
+        compare_images,
+    )
+
+    regions = [IgnoreRegion.model_validate(r) for r in req.ignore_regions]
+    try:
+        diff = compare_images(
+            req.baseline_path,
+            req.candidate_path,
+            diff_output=req.diff_output_path,
+            threshold_percent=req.threshold_percent,
+            ignore_regions=regions,
+            baseline_dom=req.baseline_dom,
+            candidate_dom=req.candidate_dom,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    rec = VisualBaselineRecord(
+        name=req.name,
+        testcase_id=req.testcase_id,
+        baseline_path=req.baseline_path,
+        candidate_path=req.candidate_path,
+        diff_path=diff.diff_path,
+        status="approved" if diff.passed else "pending",
+        threshold_percent=req.threshold_percent,
+        diff_percentage=diff.diff_percentage,
+        ignore_regions=regions,
+    )
+    VisualBaselineStore().save(rec)
+    return {"baseline": rec.model_dump(mode="json"), "diff": diff.model_dump(mode="json")}
+
+
+@router.post("/visual/baselines/{baseline_id}/approve")
+async def approve_visual_baseline(
+    baseline_id: str,
+    req: VisualBaselineDecisionRequest = VisualBaselineDecisionRequest(),
+) -> dict[str, Any]:
+    from tracecase.replay.visual import VisualBaselineStore
+
+    try:
+        return VisualBaselineStore().approve(baseline_id, note=req.note).model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/visual/baselines/{baseline_id}/reject")
+async def reject_visual_baseline(
+    baseline_id: str,
+    req: VisualBaselineDecisionRequest = VisualBaselineDecisionRequest(),
+) -> dict[str, Any]:
+    from tracecase.replay.visual import VisualBaselineStore
+
+    try:
+        return VisualBaselineStore().reject(baseline_id, note=req.note).model_dump(mode="json")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/orchestration/plan-shards")
+async def plan_execution_shards(req: ShardPlanRequest) -> dict[str, Any]:
+    from tracecase.ci.orchestrator import auto_split_shards
+
+    plan = auto_split_shards(
+        req.testcase_ids,
+        num_shards=req.num_shards,
+        historical_durations_ms=req.historical_durations_ms,
+    )
+    return plan.model_dump(mode="json")
+
+
+@router.get("/integrations")
+async def get_integrations_config() -> dict[str, Any]:
+    from tracecase.integrations import IntegrationStore
+
+    return IntegrationStore().load().redacted()
+
+
+@router.put("/integrations")
+async def update_integrations_config(payload: dict[str, Any]) -> dict[str, Any]:
+    from tracecase.integrations import IntegrationConfig, IntegrationStore
+
+    store = IntegrationStore()
+    current = store.load().model_dump()
+    for k, v in payload.items():
+        if k in current and v != "••••••••":
+            current[k] = v
+    saved = store.save(IntegrationConfig.model_validate(current))
+    return saved.redacted()
+
+
+@router.post("/integrations/slack/notify")
+async def send_slack_notify_endpoint(req: SlackNotifyRequest) -> dict[str, Any]:
+    from tracecase.integrations import IntegrationsHub
+
+    res = await IntegrationsHub().send_slack_notification(
+        req.title,
+        req.message,
+        status=req.status,  # type: ignore[arg-type]
+        details_url=req.details_url,
+    )
+    return res.model_dump(mode="json")
+
+
+@router.post("/integrations/bugs/create")
+async def create_integration_bug_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
+    from tracecase.integrations import BugReportInput, IntegrationsHub
+
+    try:
+        bug = BugReportInput.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    res = await IntegrationsHub().create_bug_report(bug)
+    return res.model_dump(mode="json")
+
+
+@router.post("/integrations/pr-status")
+async def publish_integration_pr_status_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
+    from tracecase.integrations import IntegrationsHub, PRStatusInput
+
+    try:
+        pr_status = PRStatusInput.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    res = await IntegrationsHub().publish_pr_status(pr_status)
+    return res.model_dump(mode="json")
+
+
 
