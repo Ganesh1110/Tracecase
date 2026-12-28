@@ -102,7 +102,41 @@ Only one phase is implemented and verified per execution.
   - Live runtime smoke check when a local model server is running.
 
 ## PHASE 3 — Build the QA Tool Registry
-- **Status:** Not Started
+
+- **Status:** Verified
+- **Objectives:**
+  - Create a controlled, deterministic tool execution layer between local LLMs and Tracecase's existing engines (`src/tracecase/agent/tools/`).
+  - Use strict Pydantic input/output schemas, allowlists, permission gates, approval gates, timeouts, call budgets, and immutable audit logs.
+  - Never expose unrestricted shell execution.
+  - Mark external page/API/DB outputs as `untrusted_content=True`.
+- **Implemented Changes:**
+  - Added `src/tracecase/agent/__init__.py`
+  - Added `src/tracecase/agent/tools/models.py` (`ToolPermission`, `ToolBudget`, `ToolExecutionContext`, `ToolExecutionResult`, `ToolAuditRecord`).
+  - Added `src/tracecase/agent/tools/registry.py` (`QATool`, `QAToolRegistry` with OpenAI-compatible schema export, allowlist, permission, approval, budget, timeout, Pydantic validation, and audit logging).
+  - Added `src/tracecase/agent/tools/builtin.py` with 16 typed tools: `inspect_application`, `start_browser_exploration`, `inspect_current_page`, `find_ui_elements`, `capture_screenshot`, `execute_browser_action`, `run_existing_testcase`, `generate_test_draft`, `validate_test_draft`, `inspect_network_activity`, `execute_api_request`, `validate_api_response`, `execute_db_assertion` (read-only SQLite URI + strict SELECT/WITH/EXPLAIN validation), `search_test_corpus`, `retrieve_execution_report`, `analyze_failed_execution`.
+  - Added `src/tracecase/agent/tools/__init__.py`.
+- **Files Modified / Added:**
+  - `src/tracecase/agent/__init__.py` (new)
+  - `src/tracecase/agent/tools/__init__.py` (new)
+  - `src/tracecase/agent/tools/models.py` (new)
+  - `src/tracecase/agent/tools/registry.py` (new)
+  - `src/tracecase/agent/tools/builtin.py` (new)
+  - `tests/test_qa_tool_registry.py` (new)
+  - `docs/QA_AGENT_IMPLEMENTATION_ROADMAP.md`
+- **Tests Added:**
+  - `test_default_registry_has_16_tools_and_no_shell`
+  - `test_allowlist_permission_approval_and_audit`
+  - `test_timeout_and_call_budget_enforcement`
+  - `test_db_assertion_enforces_read_only_sql`
+  - `test_builtin_draft_validation_api_validation_and_failure_analysis`
+- **Tests Executed & Results:**
+  - `.venv/bin/ruff check src/tracecase/agent/ tests/test_qa_tool_registry.py` → All checks passed
+  - `.venv/bin/pytest tests/test_qa_tool_registry.py -v` → 5/5 passed (0.23s)
+- **Known Limitations:**
+  - Multi-DB adapters (PostgreSQL, MySQL, SQL Server) will be wired in Phase 6; Phase 3 provides the safe read-only SQLite assertion tool.
+  - Browser action tools accept injected session/action runners so Phase 4 (Orchestrator) and Phase 6 (Execution Engines) can attach live Playwright/Selenium sessions cleanly.
+- **Remaining Work:**
+  - Connect the registry to the Phase 4 Local QA Agent Orchestrator loop.
 
 ## PHASE 4 — Implement the Local QA Agent Orchestrator
 - **Status:** Not Started
