@@ -28,6 +28,7 @@ EvalRunStatus = Literal[
     "endpoint_blocked",
     "request_failed",
     "simulated_demo",
+    "legacy_unverified",
 ]
 CaseStatus = Literal[
     "evaluation_completed",
@@ -36,6 +37,7 @@ CaseStatus = Literal[
     "endpoint_blocked",
     "request_failed",
     "simulated_demo",
+    "legacy_unverified",
 ]
 
 
@@ -173,7 +175,7 @@ def call_local_agent_endpoint(
     allowed_hosts: list[str] | None = None,
 ) -> AgentCallResult:
     """Invoke a configured local/self-hosted model endpoint and measure real latency."""
-    from tracecase.ai.runtime import ProviderRuntimeError, validate_endpoint_policy
+    from tracecase.ai.runtime import ProviderRuntimeError, safe_urlopen, validate_endpoint_policy
 
     if not endpoint_url or not endpoint_url.strip().startswith(("http://", "https://")):
         return AgentCallResult(
@@ -215,10 +217,23 @@ def call_local_agent_endpoint(
 
     t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(
+            req,
+            timeout=timeout,
+            local_only=local_only,
+            provider=target_type or "ollama",
+            allowed_hosts=allowed_hosts,
+        ) as resp:
             raw_body = resp.read().decode("utf-8")
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             http_status = getattr(resp, "status", 200)
+    except ProviderRuntimeError as exc:
+        return AgentCallResult(
+            ok=False,
+            status="endpoint_blocked",
+            latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            error_message=str(exc),
+        )
     except urllib.error.HTTPError as exc:
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         err_body = ""

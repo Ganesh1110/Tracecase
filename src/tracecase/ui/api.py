@@ -1439,15 +1439,41 @@ class AnalyzeRequest(BaseModel):
 
 
 def _build_configured_provider(settings: dict[str, str] | None = None) -> Any:
-    """Instantiate the configured AI provider while enforcing the Local-Only policy setting."""
+    """Instantiate the configured AI provider while enforcing Local-Only policy and saved generation settings."""
+    from tracecase.ai.runtime import GenerationConfig
+
     cfg = settings if settings is not None else get_settings()
     local_only = cfg.get("ai_local_only", "true").lower() != "false"
+    gen_kwargs: dict[str, Any] = {}
+    if cfg.get("ai_temperature"):
+        try:
+            gen_kwargs["temperature"] = float(cfg["ai_temperature"])
+        except ValueError:
+            pass
+    if cfg.get("ai_max_tokens"):
+        try:
+            gen_kwargs["max_tokens"] = int(cfg["ai_max_tokens"])
+        except ValueError:
+            pass
+    if cfg.get("ai_context_length"):
+        try:
+            gen_kwargs["context_length"] = int(cfg["ai_context_length"])
+        except ValueError:
+            pass
+    if cfg.get("ai_timeout_s"):
+        try:
+            gen_kwargs["timeout_s"] = float(cfg["ai_timeout_s"])
+        except ValueError:
+            pass
+    gen_config = GenerationConfig(**gen_kwargs) if gen_kwargs else None
+
     return get_provider(
         name=cfg.get("ai_provider", "ollama"),
         base_url=cfg.get("ai_api_base"),
         model=cfg.get("ai_model"),
         api_key=cfg.get("ai_api_key"),
         local_only=local_only,
+        config=gen_config,
     )
 
 
@@ -4320,13 +4346,18 @@ async def get_agent_run_endpoint(run_id: str) -> dict[str, Any]:
 # Integrated Local QA Agent Orchestrator, Knowledge, Engines & Healing API
 # ---------------------------------------------------------------------------
 
+_ACTIVE_ORCHESTRATORS: dict[str, Any] = {}
+
+
 class AgentTaskCreateRequest(BaseModel):
     objective: str
     project_id: str = "default_project"
+    environment: str = "default"
     allowed_tools: list[str] | None = None
     max_iterations: int = Field(default=12, ge=1, le=50)
     max_replans: int = Field(default=3, ge=0, le=10)
     require_approval_for: list[str] = Field(default_factory=lambda: ["sensitive"])
+    async_run: bool = False
 
 
 class AgentTaskApprovalRequest(BaseModel):
@@ -4421,23 +4452,64 @@ async def create_and_run_orchestrator_task(req: AgentTaskCreateRequest) -> dict[
 
     registry = create_default_tool_registry()
     store = _get_agent_task_store()
+    retriever = _get_knowledge_retriever()
     orch = LocalQAAgentOrchestrator(
         provider=provider,
         tool_registry=registry,
         task_store=store,
+        knowledge_retriever=retriever,
     )
+    task_id = f"agent_{uuid.uuid4().hex[:12]}"
     ctx = ToolExecutionContext(
+        run_id=task_id,
         project_id=req.project_id,
         allowed_tools=set(req.allowed_tools) if req.allowed_tools is not None else None,
         require_approval_for=require_perms,
+        metadata={"environment": req.environment},
     )
-    state = await orch.run(
-        req.objective,
-        context=ctx,
-        max_iterations=req.max_iterations,
-        max_replans=req.max_replans,
-    )
-    return state.model_dump(mode="json")
+    _ACTIVE_ORCHESTRATORS[task_id] = orch
+
+    if req.async_run:
+        import asyncio
+
+        from tracecase.agent.models import AgentTaskState
+
+        initial_state = AgentTaskState(
+            task_id=task_id,
+            objective=req.objective,
+            project_id=req.project_id,
+            status="created",
+            max_iterations=req.max_iterations,
+            max_replans=req.max_replans,
+        )
+        store.save(initial_state)
+
+        async def _run_bg() -> None:
+            try:
+                await orch.run(
+                    req.objective,
+                    context=ctx,
+                    task_id=task_id,
+                    max_iterations=req.max_iterations,
+                    max_replans=req.max_replans,
+                )
+            finally:
+                _ACTIVE_ORCHESTRATORS.pop(task_id, None)
+
+        asyncio.create_task(_run_bg())
+        return initial_state.model_dump(mode="json")
+
+    try:
+        state = await orch.run(
+            req.objective,
+            context=ctx,
+            task_id=task_id,
+            max_iterations=req.max_iterations,
+            max_replans=req.max_replans,
+        )
+        return state.model_dump(mode="json")
+    finally:
+        _ACTIVE_ORCHESTRATORS.pop(task_id, None)
 
 
 @router.post("/agent/tasks/{task_id}/approve")
@@ -4472,6 +4544,10 @@ async def approve_orchestrator_task(task_id: str, req: AgentTaskApprovalRequest)
     except ProviderRuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    pending.approved = True
+    state.pending_approval = pending
+    store.save(state)
+
     ctx = ToolExecutionContext(
         run_id=state.task_id,
         project_id=state.project_id,
@@ -4481,18 +4557,26 @@ async def approve_orchestrator_task(task_id: str, req: AgentTaskApprovalRequest)
         provider=provider,
         tool_registry=create_default_tool_registry(),
         task_store=store,
+        knowledge_retriever=_get_knowledge_retriever(),
     )
-    updated = await orch.run(
-        state.objective,
-        context=ctx,
-        resume_state=state,
-    )
-    return updated.model_dump(mode="json")
+    _ACTIVE_ORCHESTRATORS[state.task_id] = orch
+    try:
+        updated = await orch.run(
+            state.objective,
+            context=ctx,
+            resume_state=state,
+        )
+        return updated.model_dump(mode="json")
+    finally:
+        _ACTIVE_ORCHESTRATORS.pop(state.task_id, None)
 
 
 @router.post("/agent/tasks/{task_id}/cancel")
 async def cancel_orchestrator_task(task_id: str) -> dict[str, Any]:
-    """Mark a persisted agent task as cancelled."""
+    """Signal cooperative cancellation on any active orchestrator and mark persisted task cancelled."""
+    active_orch = _ACTIVE_ORCHESTRATORS.get(task_id)
+    if active_orch is not None:
+        active_orch.cancel(task_id)
     store = _get_agent_task_store()
     state = store.load(task_id)
     if state is None:
@@ -4558,14 +4642,39 @@ async def run_agent_db_engine(req: AgentDBAssertionRequest) -> dict[str, Any]:
 
 @router.post("/agent/engines/journey")
 async def run_agent_journey_engine(req: AgentJourneyRunRequest) -> dict[str, Any]:
-    """Execute a unified UI/API/DB journey."""
+    """Execute a unified UI/API/DB journey with testcase replay wired for UI steps."""
     from tracecase.agent.engines.journey import JourneyStep, UnifiedJourneyRunner
+    from tracecase.replay.engine import ReplayEngine
 
     try:
         steps = [JourneyStep.model_validate(s) for s in req.steps]
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    runner = UnifiedJourneyRunner()
+
+    async def _studio_ui_handler(cfg: dict[str, Any], _vars: dict[str, Any]) -> dict[str, Any]:
+        tc_id = cfg.get("testcase_id")
+        if not tc_id:
+            return {"passed": False, "error": "UI journey step requires 'testcase_id'."}
+        _, tc = resolve_testcase_file(str(tc_id))
+        if tc is None:
+            return {"passed": False, "error": f"Testcase '{tc_id}' not found."}
+        engine = ReplayEngine(
+            tc,
+            browser_type=str(cfg.get("browser", "chromium")),
+            headless=bool(cfg.get("headless", True)),
+            heal=bool(cfg.get("heal", False)),
+        )
+        replay_res = await engine.run()
+        passed = replay_res.exit_code == 0 and str(replay_res.status).lower() == "passed"
+        return {
+            "passed": passed,
+            "testcase_id": tc.id,
+            "status": replay_res.status,
+            "exit_code": replay_res.exit_code,
+            "error": None if passed else f"Replay finished with status={replay_res.status}, exit_code={replay_res.exit_code}",
+        }
+
+    runner = UnifiedJourneyRunner(ui_handler=_studio_ui_handler)
     result = await runner.run(
         req.journey_name,
         steps,
@@ -4617,6 +4726,7 @@ async def apply_agent_repair(
             testcase_path=req.testcase_path,
             store=_get_repair_store(),
             require_validation=True,
+            require_approval=True,
         )
         return {"repair": proposal.model_dump(mode="json"), "testcase_path": str(path)}
     except FileNotFoundError as exc:

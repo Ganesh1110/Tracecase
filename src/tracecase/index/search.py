@@ -14,51 +14,44 @@ def search_testcases(
     db_path: Path | str | None = None,
     limit: int = 10,
     project_id: str | None = None,
+    environment: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Search test cases using FTS5 BM25 match, optionally scoped to a project_id."""
+    """Search test cases using FTS5 BM25 match, optionally scoped to project_id and environment."""
     con = init_db(db_path)
     sanitized = query.replace('"', '""').strip()
     match_query = f'"{sanitized}"'
 
-    cur = con.cursor()
+    clauses = ["steps_fts MATCH ?"]
+    params: list[Any] = [match_query]
     if project_id is not None:
-        cur.execute(
-            """
-            SELECT
-                t.id,
-                t.name,
-                t.start_url,
-                t.file_path,
-                snippet(steps_fts, 4, '[b]', '[/b]', '...', 10) as match_snippet,
-                bm25(steps_fts) as rank,
-                t.project_id
-            FROM steps_fts
-            JOIN testcases t ON t.id = steps_fts.testcase_id
-            WHERE steps_fts MATCH ? AND t.project_id = ?
-            ORDER BY rank
-            LIMIT ?
-            """,
-            (match_query, project_id, limit),
-        )
-    else:
-        cur.execute(
-            """
-            SELECT
-                t.id,
-                t.name,
-                t.start_url,
-                t.file_path,
-                snippet(steps_fts, 4, '[b]', '[/b]', '...', 10) as match_snippet,
-                bm25(steps_fts) as rank,
-                t.project_id
-            FROM steps_fts
-            JOIN testcases t ON t.id = steps_fts.testcase_id
-            WHERE steps_fts MATCH ?
-            ORDER BY rank
-            LIMIT ?
-            """,
-            (match_query, limit),
-        )
+        clauses.append("t.project_id = ?")
+        params.append(project_id)
+    if environment is not None:
+        clauses.append("t.environment = ?")
+        params.append(environment)
+    params.append(limit)
+    where_sql = " AND ".join(clauses)
+
+    cur = con.cursor()
+    cur.execute(
+        f"""
+        SELECT
+            t.id,
+            t.name,
+            t.start_url,
+            t.file_path,
+            snippet(steps_fts, 4, '[b]', '[/b]', '...', 10) as match_snippet,
+            bm25(steps_fts) as rank,
+            t.project_id,
+            t.environment
+        FROM steps_fts
+        JOIN testcases t ON t.id = steps_fts.testcase_id
+        WHERE {where_sql}
+        ORDER BY rank
+        LIMIT ?
+        """,
+        params,
+    )
 
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -76,6 +69,7 @@ def search_testcases(
                 "snippet": row[4],
                 "score": round(abs(row[5]), 3),
                 "project_id": row[6],
+                "environment": row[7],
             }
         )
     con.close()

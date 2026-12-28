@@ -38,7 +38,8 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
                 total_duration REAL NOT NULL,
                 file_path TEXT NOT NULL,
                 indexed_at TEXT NOT NULL,
-                project_id TEXT NOT NULL DEFAULT 'default_project'
+                project_id TEXT NOT NULL DEFAULT 'default_project',
+                environment TEXT NOT NULL DEFAULT 'default'
             )
             """
         )
@@ -47,6 +48,10 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         if "project_id" not in existing_cols:
             con.execute(
                 "ALTER TABLE testcases ADD COLUMN project_id TEXT NOT NULL DEFAULT 'default_project'"
+            )
+        if "environment" not in existing_cols:
+            con.execute(
+                "ALTER TABLE testcases ADD COLUMN environment TEXT NOT NULL DEFAULT 'default'"
             )
         con.execute(
             """
@@ -70,6 +75,7 @@ def index_testcase(
     file_path: Path,
     db_path: Path | str | None = None,
     project_id: str = "default_project",
+    environment: str = "default",
 ) -> None:
     """Index a single test case into relational table and FTS5 index."""
     con = init_db(db_path)
@@ -83,8 +89,8 @@ def index_testcase(
             """
             INSERT INTO testcases (
                 id, name, start_url, browser, created_at,
-                total_steps, total_duration, file_path, indexed_at, project_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                total_steps, total_duration, file_path, indexed_at, project_id, environment
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 testcase.id,
@@ -97,6 +103,7 @@ def index_testcase(
                 str(Path(file_path).resolve()),
                 now,
                 project_id,
+                environment,
             ),
         )
 
@@ -141,14 +148,25 @@ def index_testcase(
     con.close()
 
 
-def index_directory(directory: Path, db_path: Path | str | None = None) -> int:
+def index_directory(
+    directory: Path,
+    db_path: Path | str | None = None,
+    project_id: str = "default_project",
+    environment: str = "default",
+) -> int:
     """Recursively search for and index testcase.json files in directory."""
     directory = Path(directory)
     count = 0
     for path in directory.rglob("testcase.json"):
         try:
             tc = TestCase.model_validate_json(path.read_text(encoding="utf-8"))
-            index_testcase(tc, path, db_path=db_path)
+            index_testcase(
+                tc,
+                path,
+                db_path=db_path,
+                project_id=project_id,
+                environment=environment,
+            )
             count += 1
         except Exception:
             continue

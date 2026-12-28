@@ -615,6 +615,8 @@ def create_default_tool_registry() -> QAToolRegistry:
             handler=_execute_api_request,
             permission=ToolPermission.NETWORK_REQUEST,
             untrusted_output=True,
+            requires_approval_when=lambda args: str(args.get("method", "GET")).upper()
+            in ("POST", "PUT", "PATCH", "DELETE"),
         ),
         QATool(
             name="validate_api_response",

@@ -23,6 +23,7 @@ from tracecase.ai.runtime import (
     discover_models,
     get_provider_spec,
     infer_model_capabilities,
+    safe_urlopen,
     validate_endpoint_policy,
     validate_json_schema,
 )
@@ -77,6 +78,8 @@ def _post_json_strict(
     provider: str,
     timeout: float = _REQUEST_TIMEOUT_S,
     attempts: int = _MAX_ATTEMPTS,
+    local_only: bool = True,
+    allowed_hosts: list[str] | None = None,
 ) -> tuple[dict[str, Any], float]:
     """POST JSON with bounded retries; raises ``ProviderRuntimeError`` on failure."""
     body = json.dumps(payload).encode("utf-8")
@@ -86,7 +89,13 @@ def _post_json_strict(
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with safe_urlopen(
+                req,
+                timeout=timeout,
+                local_only=local_only,
+                provider=provider,
+                allowed_hosts=allowed_hosts,
+            ) as resp:
                 raw = resp.read().decode("utf-8")
                 latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 parsed = json.loads(raw)
@@ -301,6 +310,8 @@ class OllamaProvider:
             provider=self.name,
             timeout=self.config.timeout_s,
             attempts=max(1, self.config.max_retries + 1),
+            local_only=self.local_only,
+            allowed_hosts=self.allowed_hosts,
         )
         content = data.get("message", {}).get("content", "")
         parsed = parse_json_content(content) if isinstance(content, str) and schema is not None else None
@@ -341,7 +352,13 @@ class OllamaProvider:
 
         def _read_lines() -> list[str]:
             chunks: list[str] = []
-            with urllib.request.urlopen(req, timeout=self.config.timeout_s) as resp:
+            with safe_urlopen(
+                req,
+                timeout=self.config.timeout_s,
+                local_only=self.local_only,
+                provider=self.name,
+                allowed_hosts=self.allowed_hosts,
+            ) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8").strip()
                     if not line:
@@ -469,6 +486,8 @@ class OpenAICompatProvider:
             provider=self.name,
             timeout=self.config.timeout_s,
             attempts=max(1, self.config.max_retries + 1),
+            local_only=self.local_only,
+            allowed_hosts=self.allowed_hosts,
         )
         choices = data.get("choices") or []
         content = ""
@@ -513,7 +532,13 @@ class OpenAICompatProvider:
 
         def _read_sse() -> list[str]:
             chunks: list[str] = []
-            with urllib.request.urlopen(req, timeout=self.config.timeout_s) as resp:
+            with safe_urlopen(
+                req,
+                timeout=self.config.timeout_s,
+                local_only=self.local_only,
+                provider=self.name,
+                allowed_hosts=self.allowed_hosts,
+            ) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8").strip()
                     if not line or not line.startswith("data:"):

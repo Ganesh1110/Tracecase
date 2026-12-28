@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -197,6 +198,33 @@ def get_provider_spec(provider_name: str) -> ProviderSpec:
     return LOCAL_PROVIDER_REGISTRY["null"]
 
 
+_BLOCKED_METADATA_HOSTS = {
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+}
+
+_BLOCKED_METADATA_IPS = {
+    ipaddress.ip_address("169.254.169.254"),  # AWS/GCP/Azure IMDS
+    ipaddress.ip_address("169.254.170.2"),    # AWS ECS task metadata
+    ipaddress.ip_address("169.254.169.253"),  # AWS Time Sync / DNS metadata
+    ipaddress.ip_address("100.100.100.200"),  # Alibaba Cloud metadata
+    ipaddress.ip_address("fd00:ec2::254"),    # AWS IPv6 IMDS
+}
+
+
+def _is_ip_allowed_local(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip in _BLOCKED_METADATA_IPS:
+        return False
+    # Explicitly block the entire 169.254.169.0/24 and 169.254.170.0/24 metadata ranges
+    if isinstance(ip, ipaddress.IPv4Address):
+        if ip in ipaddress.ip_network("169.254.169.0/24") or ip in ipaddress.ip_network("169.254.170.0/24"):
+            return False
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
 def is_local_or_private_host(url: str, allowed_hosts: list[str] | None = None) -> bool:
     """Return True if ``url`` targets loopback, a private LAN IP, or an allowlisted private host."""
     if not url or not url.strip():
@@ -206,6 +234,10 @@ def is_local_or_private_host(url: str, allowed_hosts: list[str] | None = None) -
         return False
     host = (parsed.hostname or "").lower().strip()
     if not host:
+        return False
+
+    # Always block known cloud metadata hostnames even if an internal suffix matches
+    if host in _BLOCKED_METADATA_HOSTS or host.endswith(".metadata.google.internal"):
         return False
 
     # Explicit private allowlist (exact hostname match)
@@ -219,24 +251,75 @@ def is_local_or_private_host(url: str, allowed_hosts: list[str] | None = None) -
         if host == suffix or host.endswith(f".{suffix}"):
             return False
 
-    # Loopback / mDNS / internal hostnames (reject cloud metadata hostnames)
-    if host == "metadata.google.internal" or host.endswith(".metadata.google.internal"):
-        return False
-    if host in ("localhost", "host.docker.internal") or host.endswith((".local", ".internal")):
-        return True
-
     # Check IP address literals (unwrap IPv4-mapped IPv6 like ::ffff:8.8.8.8)
     try:
         ip = ipaddress.ip_address(host)
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        # Explicitly block cloud instance metadata IP (169.254.169.254)
-        if str(ip) == "169.254.169.254":
-            return False
-        return ip.is_loopback or ip.is_private or ip.is_link_local
+        return _is_ip_allowed_local(ip)
     except ValueError:
-        # Public/external domain name not in allowlist
-        return False
+        pass
+
+    # Loopback / mDNS / internal hostnames
+    if host in ("localhost", "host.docker.internal") or host.endswith((".local", ".internal")):
+        return True
+
+    # Public/external domain name not in allowlist
+    return False
+
+
+def _validate_resolved_ips(
+    url: str,
+    *,
+    provider: str = "unknown",
+    allowed_hosts: list[str] | None = None,
+) -> None:
+    """Resolve DNS for ``url`` and reject any destination that resolves to a public or metadata IP."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower().strip()
+    if not host:
+        raise ProviderRuntimeError(
+            f"Invalid model endpoint URL: '{url}'.",
+            kind="endpoint_blocked",
+            provider=provider,
+            endpoint=url,
+        )
+    # If allowlisted explicitly by operator, skip DNS restriction
+    if allowed_hosts:
+        normalized_allow = {h.lower().strip() for h in allowed_hosts if h.strip()}
+        if host in normalized_allow:
+            return
+    # Skip DNS lookup if host is already an IP literal (already checked by is_local_or_private_host)
+    try:
+        ip = ipaddress.ip_address(host)
+        if not _is_ip_allowed_local(ip):
+            raise ProviderRuntimeError(
+                f"Endpoint IP '{ip}' blocked by Local-Only mode.",
+                kind="endpoint_blocked",
+                provider=provider,
+                endpoint=url,
+            )
+        return
+    except ValueError:
+        pass
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        # If DNS resolution fails in offline/sandbox environments, rely on hostname policy
+        return
+    for info in infos:
+        addr = info[4][0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if not _is_ip_allowed_local(resolved_ip):
+            raise ProviderRuntimeError(
+                f"Endpoint '{url}' resolved to disallowed IP '{resolved_ip}' in Local-Only mode.",
+                kind="endpoint_blocked",
+                provider=provider,
+                endpoint=url,
+            )
 
 
 def validate_endpoint_policy(
@@ -271,7 +354,80 @@ def validate_endpoint_policy(
             provider=provider,
             endpoint=cleaned,
         )
+    if local_only:
+        _validate_resolved_ips(cleaned, provider=provider, allowed_hosts=allowed_hosts)
     return cleaned
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject automatic HTTP redirects unless explicitly validated against Local-Only policy."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+def safe_urlopen(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    local_only: bool = True,
+    provider: str = "unknown",
+    allowed_hosts: list[str] | None = None,
+    max_redirects: int = 3,
+) -> Any:
+    """Open a URL while enforcing Local-Only policy on both the initial target and every redirect hop."""
+    current_req = req
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+
+    for hop in range(max_redirects + 1):
+        validate_endpoint_policy(
+            current_req.full_url,
+            local_only=local_only,
+            provider=provider,
+            allowed_hosts=allowed_hosts,
+        )
+        try:
+            return opener.open(current_req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location") if exc.headers else None
+                if not location:
+                    raise
+                if hop >= max_redirects:
+                    raise ProviderRuntimeError(
+                        f"Too many redirects ({max_redirects}) from {current_req.full_url}.",
+                        kind="endpoint_blocked",
+                        provider=provider,
+                        endpoint=current_req.full_url,
+                        status_code=exc.code,
+                    ) from exc
+                next_url = urllib.parse.urljoin(current_req.full_url, location)
+                # Validate redirect destination BEFORE issuing the next request
+                validate_endpoint_policy(
+                    next_url,
+                    local_only=local_only,
+                    provider=provider,
+                    allowed_hosts=allowed_hosts,
+                )
+                method = current_req.get_method()
+                data = current_req.data
+                if exc.code == 303 or (exc.code in (301, 302) and method == "POST"):
+                    method = "GET"
+                    data = None
+                current_req = urllib.request.Request(
+                    next_url,
+                    data=data,
+                    headers=dict(current_req.header_items()),
+                    method=method,
+                )
+                continue
+            raise
+    raise ProviderRuntimeError(
+        f"Redirect limit exceeded for {req.full_url}.",
+        kind="endpoint_blocked",
+        provider=provider,
+        endpoint=req.full_url,
+    )
 
 
 def classify_http_error(
@@ -394,10 +550,18 @@ def _get_json(
     *,
     timeout: float,
     provider: str,
+    local_only: bool = True,
+    allowed_hosts: list[str] | None = None,
 ) -> dict[str, Any]:
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(
+            req,
+            timeout=timeout,
+            local_only=local_only,
+            provider=provider,
+            allowed_hosts=allowed_hosts,
+        ) as resp:
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         body = ""
@@ -467,7 +631,14 @@ def discover_models(
         headers["Authorization"] = f"Bearer {api_key}"
 
     if spec.protocol == "ollama":
-        data = _get_json(f"{clean_base}/api/tags", headers, timeout=timeout, provider=spec.id)
+        data = _get_json(
+            f"{clean_base}/api/tags",
+            headers,
+            timeout=timeout,
+            provider=spec.id,
+            local_only=local_only,
+            allowed_hosts=allowed_hosts,
+        )
         models: list[ModelInfo] = []
         for item in data.get("models") or []:
             if not isinstance(item, dict) or not item.get("name"):
@@ -487,7 +658,14 @@ def discover_models(
         return models
 
     # OpenAI-compatible /models
-    data = _get_json(f"{clean_base}/models", headers, timeout=timeout, provider=spec.id)
+    data = _get_json(
+        f"{clean_base}/models",
+        headers,
+        timeout=timeout,
+        provider=spec.id,
+        local_only=local_only,
+        allowed_hosts=allowed_hosts,
+    )
     models = []
     for item in data.get("data") or []:
         if not isinstance(item, dict) or not item.get("id"):

@@ -9,11 +9,15 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-import resource
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - Windows does not provide stdlib resource
+    resource = None  # type: ignore[assignment]
 
 logger = logging.getLogger("tracecase.telemetry")
 
@@ -36,6 +40,8 @@ def get_memory_rss_mb() -> float:
     via RUSAGE_SELF). It is a peak high-watermark metric rather than a continuous
     sample, and does not aggregate separate out-of-process browser child processes.
     """
+    if resource is None:
+        return 0.0
     try:
         ru = resource.getrusage(resource.RUSAGE_SELF)
         # On macOS, ru_maxrss is in bytes; on Linux, it is in kilobytes

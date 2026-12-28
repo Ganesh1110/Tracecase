@@ -189,6 +189,7 @@ class LocalQAKnowledgeRetriever:
                 db_path=self.corpus_db,
                 limit=limit,
                 project_id=project_id,
+                environment=environment,
             )
         except Exception:
             return []
@@ -198,8 +199,8 @@ class LocalQAKnowledgeRetriever:
                 KnowledgeItem(
                     id=f"tc_{hit['id']}",
                     source_type="testcase",
-                    project_id=project_id,
-                    environment=environment,
+                    project_id=str(hit.get("project_id") or "default_project"),
+                    environment=str(hit.get("environment") or "default"),
                     title=str(hit.get("name") or hit["id"]),
                     content=f"start_url={hit.get('start_url', '')} snippet={hit.get('snippet', '')}",
                     provenance=f"corpus_db:{hit.get('file_path') or hit['id']}",
@@ -227,13 +228,13 @@ class LocalQAKnowledgeRetriever:
             try:
                 rows = conn.execute(
                     """
-                    SELECT id, project_id, testcase_id, testcase_name, status, error_message, started_at
+                    SELECT id, project_id, environment, testcase_id, testcase_name, status, error_message, started_at
                     FROM execution_runs
-                    WHERE project_id = ?
+                    WHERE project_id = ? AND environment = ?
                     ORDER BY started_at DESC
                     LIMIT 50
                     """,
-                    (project_id,),
+                    (project_id, environment),
                 ).fetchall()
             finally:
                 conn.close()
@@ -255,8 +256,8 @@ class LocalQAKnowledgeRetriever:
                 KnowledgeItem(
                     id=f"run_{d['id']}",
                     source_type=stype,
-                    project_id=project_id,
-                    environment=environment,
+                    project_id=str(d.get("project_id") or "default_project"),
+                    environment=str(d.get("environment") or "default"),
                     title=f"{d.get('testcase_name', d['testcase_id'])} ({d.get('status')})",
                     content=blob.strip(),
                     provenance=f"studio_db:execution_runs:{d['id']}",

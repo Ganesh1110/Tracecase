@@ -46,6 +46,7 @@ class QATool:
         permission: ToolPermission = ToolPermission.READ_ONLY,
         timeout_s: float | None = None,
         untrusted_output: bool = False,
+        requires_approval_when: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         self.name = name
         self.description = description
@@ -55,6 +56,7 @@ class QATool:
         self.permission = permission
         self.timeout_s = timeout_s
         self.untrusted_output = untrusted_output
+        self.requires_approval_when = requires_approval_when
 
     def to_openai_tool_schema(self) -> dict[str, Any]:
         """Export tool specification in OpenAI-compatible function-calling format."""
@@ -202,8 +204,15 @@ class QAToolRegistry:
                 permission=tool.permission,
             )
 
-        # Approval gate check (prefer argument-scoped approval keys, consume on use by default)
-        if tool.permission in ctx.require_approval_for:
+        # Approval gate check (permission-level OR operation-level risk classification)
+        op_needs_approval = False
+        if tool.requires_approval_when is not None:
+            try:
+                op_needs_approval = bool(tool.requires_approval_when(args_dict))
+            except Exception:
+                op_needs_approval = True
+
+        if tool.permission in ctx.require_approval_for or op_needs_approval:
             call_key = make_approval_key(tool.name, args_dict)
             if call_key in ctx.approved_call_keys:
                 if ctx.consume_approval:
@@ -212,10 +221,12 @@ class QAToolRegistry:
                 if ctx.consume_approval:
                     ctx.approved_tools.discard(tool.name)
             else:
-                err = (
-                    f"Tool '{tool.name}' requires human approval "
-                    f"(permission: {tool.permission.value}, call_key: {call_key})."
+                reason = (
+                    f"Tool '{tool.name}' operation requires human approval."
+                    if op_needs_approval and tool.permission not in ctx.require_approval_for
+                    else f"Tool '{tool.name}' requires human approval (permission: {tool.permission.value})."
                 )
+                err = f"{reason} (call_key: {call_key})"
                 self._record_audit(
                     ctx=ctx,
                     tool_name=tool.name,

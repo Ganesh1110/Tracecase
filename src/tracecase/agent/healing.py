@@ -8,7 +8,6 @@ or applied — every repair must be independently validated and remains reversib
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
@@ -237,23 +236,39 @@ class RepairHistoryStore:
         return self.save(proposal), proposal.original_value
 
 
+def _validate_workspace_testcase_path(
+    path: Path,
+    allowed_roots: list[Path] | None = None,
+) -> Path:
+    resolved = path.resolve()
+    roots = [r.resolve() for r in (allowed_roots or [Path.cwd()])]
+    if not any(resolved == root or root in resolved.parents for root in roots):
+        raise ValueError(
+            f"Testcase path '{resolved}' is outside the allowed workspace roots."
+        )
+    if resolved.suffix.lower() != ".json":
+        raise ValueError(f"Only JSON testcase files may be modified (got '{resolved.name}').")
+    return resolved
+
+
 def _resolve_repair_testcase_path(
     proposal: RepairProposal,
     testcase_path: Path | str | None = None,
+    allowed_roots: list[Path] | None = None,
 ) -> Path:
     if testcase_path is not None:
-        p = Path(testcase_path)
+        p = _validate_workspace_testcase_path(Path(testcase_path), allowed_roots=allowed_roots)
         if not p.exists():
             raise FileNotFoundError(f"Testcase file not found: {p}")
         return p
     if proposal.applied_to_path:
-        p = Path(proposal.applied_to_path)
+        p = Path(proposal.applied_to_path).resolve()
         if p.exists():
-            return p
+            return _validate_workspace_testcase_path(p, allowed_roots=allowed_roots)
     from tracecase.ui.service import resolve_testcase_file
 
     resolved, _ = resolve_testcase_file(proposal.testcase_id)
-    return Path(resolved)
+    return _validate_workspace_testcase_path(Path(resolved), allowed_roots=allowed_roots)
 
 
 def _locate_target_step(tc_data: dict[str, Any], proposal: RepairProposal) -> dict[str, Any]:
@@ -294,9 +309,11 @@ def apply_repair_to_testcase(
     *,
     testcase_path: Path | str | None = None,
     store: RepairHistoryStore | None = None,
-    require_validation: bool = False,
+    require_validation: bool = True,
+    require_approval: bool = True,
+    allowed_roots: list[Path] | None = None,
 ) -> tuple[RepairProposal, Path]:
-    """Apply a selector repair to a real ``testcase.json`` file with atomic backup metadata."""
+    """Apply an approved, validated selector repair to a real ``testcase.json`` file."""
     target_store = store or RepairHistoryStore()
     proposal = target_store.get(repair_id)
     if proposal is None:
@@ -306,7 +323,14 @@ def apply_repair_to_testcase(
             f"Repair '{repair_id}' must pass independent validation before applying "
             f"(current status: {proposal.validation_status})."
         )
-    tc_path = _resolve_repair_testcase_path(proposal, testcase_path)
+    if require_approval and proposal.approval_status != "approved":
+        raise ValueError(
+            f"Repair '{repair_id}' must be explicitly approved before applying "
+            f"(current approval_status: {proposal.approval_status})."
+        )
+    tc_path = _resolve_repair_testcase_path(
+        proposal, testcase_path, allowed_roots=allowed_roots
+    )
     tc_data = json.loads(tc_path.read_text(encoding="utf-8"))
     step = _locate_target_step(tc_data, proposal)
     element = step.get("element")
@@ -314,6 +338,11 @@ def apply_repair_to_testcase(
         raise ValueError(f"Target step in '{tc_path}' has no element metadata.")
 
     prev_selector = element.get("selector") or ""
+    if proposal.original_value and prev_selector != proposal.original_value:
+        raise ValueError(
+            f"Repair conflict: current selector '{prev_selector}' no longer matches "
+            f"validated original selector '{proposal.original_value}'."
+        )
     element["selector"] = proposal.proposed_value
     _write_json_atomic(tc_path, tc_data)
 
@@ -329,19 +358,29 @@ def rollback_repair_on_testcase(
     *,
     testcase_path: Path | str | None = None,
     store: RepairHistoryStore | None = None,
+    allowed_roots: list[Path] | None = None,
 ) -> tuple[RepairProposal, Path]:
-    """Roll back a repair on the real ``testcase.json`` file and restore its original selector."""
+    """Roll back a repair on the real ``testcase.json`` file without overwriting unrelated edits."""
     target_store = store or RepairHistoryStore()
     proposal = target_store.get(repair_id)
     if proposal is None:
         raise FileNotFoundError(f"Repair '{repair_id}' not found.")
 
-    tc_path = _resolve_repair_testcase_path(proposal, testcase_path)
+    tc_path = _resolve_repair_testcase_path(
+        proposal, testcase_path, allowed_roots=allowed_roots
+    )
     tc_data = json.loads(tc_path.read_text(encoding="utf-8"))
     step = _locate_target_step(tc_data, proposal)
     element = step.get("element")
     if not isinstance(element, dict):
         raise ValueError(f"Target step in '{tc_path}' has no element metadata.")
+
+    current_selector = element.get("selector") or ""
+    if current_selector != proposal.proposed_value:
+        raise ValueError(
+            f"Rollback refused: current selector '{current_selector}' does not match "
+            f"applied repair selector '{proposal.proposed_value}' (avoiding overwrite of newer changes)."
+        )
 
     restore_selector = proposal.previous_step_selector or proposal.original_value
     element["selector"] = restore_selector
@@ -365,6 +404,7 @@ async def validate_repair_on_testcase(
     replay_runner: ReplayValidationRunner | None = None,
     headless: bool = True,
     store: RepairHistoryStore | None = None,
+    allowed_roots: list[Path] | None = None,
 ) -> RepairProposal:
     """Validate a repair against a temporary copy of the REAL ``testcase.json``.
 
@@ -376,7 +416,9 @@ async def validate_repair_on_testcase(
     if proposal is None:
         raise FileNotFoundError(f"Repair '{repair_id}' not found.")
 
-    tc_path = _resolve_repair_testcase_path(proposal, testcase_path)
+    tc_path = _resolve_repair_testcase_path(
+        proposal, testcase_path, allowed_roots=allowed_roots
+    )
     tc_data = json.loads(tc_path.read_text(encoding="utf-8"))
     step = _locate_target_step(tc_data, proposal)
     element = step.get("element")

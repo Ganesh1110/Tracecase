@@ -958,12 +958,20 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
             """
         )
 
-        # Idempotent migrations for existing agent_eval_runs / agent_eval_results tables
+        # Idempotent migrations for existing agent_eval_runs / agent_eval_results / execution_runs tables
+        legacy_runs_migrated = False
+        legacy_results_migrated = False
         for tbl, cols in (
+            (
+                "execution_runs",
+                [
+                    ("environment", "TEXT NOT NULL DEFAULT 'default'"),
+                ],
+            ),
             (
                 "agent_eval_runs",
                 [
-                    ("execution_mode", "TEXT NOT NULL DEFAULT 'live'"),
+                    ("execution_mode", "TEXT NOT NULL DEFAULT 'legacy_unverified'"),
                     ("endpoint_url", "TEXT"),
                     ("model_name", "TEXT"),
                     ("error_cases", "INTEGER NOT NULL DEFAULT 0"),
@@ -973,8 +981,8 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
             (
                 "agent_eval_results",
                 [
-                    ("case_status", "TEXT NOT NULL DEFAULT 'evaluation_failed'"),
-                    ("execution_mode", "TEXT NOT NULL DEFAULT 'live'"),
+                    ("case_status", "TEXT NOT NULL DEFAULT 'legacy_unverified'"),
+                    ("execution_mode", "TEXT NOT NULL DEFAULT 'legacy_unverified'"),
                     ("tool_calls_verified", "INTEGER DEFAULT 0"),
                     ("invoked_tools_json", "TEXT DEFAULT '[]'"),
                     ("error_message", "TEXT"),
@@ -984,12 +992,64 @@ def init_studio_db(db_path: Path | str | None = None) -> None:
             existing_cols = {
                 row["name"] for row in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
             }
+            if tbl == "agent_eval_runs" and "execution_mode" not in existing_cols:
+                legacy_runs_migrated = True
+            if tbl == "agent_eval_results" and "execution_mode" not in existing_cols:
+                legacy_results_migrated = True
             for col_name, col_def in cols:
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
 
-        # Repair historical misclassified agent eval rows (simulated runs labeled live, empty/error rows labeled PASS)
+        # Conservatively classify historical/unverified evaluations as 'legacy_unverified'
+        # instead of inferring provenance purely from response text.
         try:
+            if legacy_runs_migrated:
+                conn.execute(
+                    """
+                    UPDATE agent_eval_runs
+                    SET execution_mode = 'legacy_unverified',
+                        status = 'legacy_unverified'
+                    """
+                )
+            if legacy_results_migrated:
+                conn.execute(
+                    """
+                    UPDATE agent_eval_results
+                    SET execution_mode = 'legacy_unverified',
+                        case_status = 'legacy_unverified'
+                    """
+                )
+            # Any live-labeled run lacking recorded endpoint_url or model_name provenance
+            # cannot be verified as a genuine live-model evaluation.
+            conn.execute(
+                """
+                UPDATE agent_eval_results
+                SET execution_mode = 'legacy_unverified',
+                    case_status = 'legacy_unverified'
+                WHERE execution_mode = 'live'
+                  AND EXISTS (
+                      SELECT 1 FROM agent_eval_runs r
+                      WHERE r.id = agent_eval_results.run_id
+                        AND (
+                            r.endpoint_url IS NULL OR TRIM(r.endpoint_url) = ''
+                            OR r.model_name IS NULL OR TRIM(r.model_name) = ''
+                        )
+                  )
+                """
+            )
+            conn.execute(
+                """
+                UPDATE agent_eval_runs
+                SET execution_mode = 'legacy_unverified',
+                    status = 'legacy_unverified'
+                WHERE execution_mode = 'live'
+                  AND (
+                      endpoint_url IS NULL OR TRIM(endpoint_url) = ''
+                      OR model_name IS NULL OR TRIM(model_name) = ''
+                  )
+                """
+            )
+            # Explicit [SIMULATED DEMO] rows are always separated as simulated
             conn.execute(
                 """
                 UPDATE agent_eval_results

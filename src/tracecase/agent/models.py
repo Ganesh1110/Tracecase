@@ -95,6 +95,7 @@ class PendingApproval(BaseModel):
     tool_name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     reason: str
+    approved: bool = False
     requested_at: str = Field(default_factory=lambda: datetime.now().isoformat())
 
 

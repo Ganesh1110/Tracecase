@@ -151,8 +151,8 @@ def test_legacy_eval_history_repair_on_init(tmp_path: Path) -> None:
         )
         conn.execute(
             """
-            INSERT INTO agent_eval_runs (id, suite_id, run_name, execution_mode, total_cases, passed_cases, failed_cases, error_cases, status, created_at)
-            VALUES ('r_empty', 's1', 'Eval Empty Live', 'live', 1, 1, 0, 0, 'evaluation_completed', ?)
+            INSERT INTO agent_eval_runs (id, suite_id, run_name, execution_mode, endpoint_url, model_name, total_cases, passed_cases, failed_cases, error_cases, status, created_at)
+            VALUES ('r_empty', 's1', 'Eval Empty Live', 'live', 'http://127.0.0.1:11434/api/chat', 'llama3', 1, 1, 0, 0, 'evaluation_completed', ?)
             """,
             (now,),
         )
@@ -417,11 +417,36 @@ async def test_healing_validate_apply_and_rollback_on_real_testcase(tmp_path: Pa
         testcase_path=tc_path,
         replay_runner=_fake_replay,
         store=store,
+        allowed_roots=[tmp_path],
     )
     assert validated.validation_status == "validated_pass"
     assert observed_selector == ['[data-testid="submit-btn"]']
     # Original file must NOT be mutated by validation
     assert json.loads(tc_path.read_text(encoding="utf-8"))["steps"][0]["element"]["selector"] == "#old-submit"
+
+    # Apply requires explicit approval in addition to validation
+    with pytest.raises(ValueError, match="explicitly approved"):
+        apply_repair_to_testcase(
+            proposal.repair_id,
+            testcase_path=tc_path,
+            store=store,
+            require_validation=True,
+            require_approval=True,
+            allowed_roots=[tmp_path],
+        )
+
+    store.approve_repair(proposal.repair_id)
+
+    # Path outside allowed workspace root must be rejected
+    with pytest.raises(ValueError, match="outside the allowed workspace roots"):
+        apply_repair_to_testcase(
+            proposal.repair_id,
+            testcase_path=tc_path,
+            store=store,
+            require_validation=True,
+            require_approval=True,
+            allowed_roots=[tmp_path / "other_workspace"],
+        )
 
     # Apply to real testcase
     applied, _ = apply_repair_to_testcase(
@@ -429,6 +454,8 @@ async def test_healing_validate_apply_and_rollback_on_real_testcase(tmp_path: Pa
         testcase_path=tc_path,
         store=store,
         require_validation=True,
+        require_approval=True,
+        allowed_roots=[tmp_path],
     )
     assert applied.applied_to_path == str(tc_path.resolve())
     assert json.loads(tc_path.read_text(encoding="utf-8"))["steps"][0]["element"]["selector"] == '[data-testid="submit-btn"]'
@@ -438,6 +465,310 @@ async def test_healing_validate_apply_and_rollback_on_real_testcase(tmp_path: Pa
         proposal.repair_id,
         testcase_path=tc_path,
         store=store,
+        allowed_roots=[tmp_path],
     )
     assert rolled.rolled_back is True
     assert json.loads(tc_path.read_text(encoding="utf-8"))["steps"][0]["element"]["selector"] == "#old-submit"
+
+
+# ---------------------------------------------------------------------------
+# Hardening 2 Regression Tests (P0 / P1 / P2 Findings)
+# ---------------------------------------------------------------------------
+
+
+def test_legacy_unverified_classification_for_unmarked_old_runs(tmp_path: Path) -> None:
+    """Old canned responses without [SIMULATED DEMO] markers and without endpoint/model provenance become legacy_unverified."""
+    db_path = tmp_path / "studio_legacy.db"
+    init_studio_db(db_path)
+    conn = get_connection(db_path)
+    now = datetime.now().isoformat()
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO agent_test_suites (id, project_id, name, description, target_type, endpoint_url, model_name, system_prompt, created_at, updated_at)
+            VALUES ('s_old', 'default_project', 'Old Suite', '', 'ollama', 'http://localhost:11434/api/generate', 'llama3', '', ?, ?)
+            """,
+            (now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO agent_eval_runs (id, suite_id, run_name, execution_mode, endpoint_url, model_name, total_cases, passed_cases, failed_cases, error_cases, status, created_at)
+            VALUES ('r_old', 's_old', 'Eval Old Suite - Dec 01 10:00', 'live', NULL, NULL, 1, 1, 0, 0, 'evaluation_completed', ?)
+            """,
+            (now,),
+        )
+        conn.execute(
+            """
+            INSERT INTO agent_eval_results (id, run_id, case_id, case_name, category, prompt_input, actual_output, verdict, case_status, execution_mode, created_at)
+            VALUES ('res_old', 'r_old', 'c1', 'Order lookup', 'tool_calling', 'order', 'Calling query_order(order_id=TRK-88194)', 'PASS', 'evaluation_completed', 'live', ?)
+            """,
+            (now,),
+        )
+    conn.close()
+
+    init_studio_db(db_path)
+    conn = get_connection(db_path)
+    run_row = conn.execute("SELECT execution_mode, status FROM agent_eval_runs WHERE id = 'r_old'").fetchone()
+    res_row = conn.execute("SELECT execution_mode, case_status FROM agent_eval_results WHERE id = 'res_old'").fetchone()
+    conn.close()
+
+    assert run_row["execution_mode"] == "legacy_unverified"
+    assert run_row["status"] == "legacy_unverified"
+    assert res_row["execution_mode"] == "legacy_unverified"
+    assert res_row["case_status"] == "legacy_unverified"
+
+
+def test_metadata_ips_dns_and_redirect_protection(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    import urllib.error
+    import urllib.request
+
+    from tracecase.ai import runtime
+
+    # Additional metadata endpoints blocked
+    assert is_local_or_private_host("http://169.254.170.2/v2/credentials") is False
+    assert is_local_or_private_host("http://169.254.169.253/") is False
+    assert is_local_or_private_host("http://[fd00:ec2::254]/latest/meta-data/") is False
+    assert is_local_or_private_host("http://metadata.goog/") is False
+
+    # DNS resolution pointing internal-looking hostname to public IP is blocked
+    def _fake_getaddrinfo(_host: str, _port: int, type: int = 0) -> list[Any]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 80))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+    with pytest.raises(ProviderRuntimeError) as exc_dns:
+        runtime.validate_endpoint_policy("http://ollama.local:11434", local_only=True)
+    assert exc_dns.value.kind == "endpoint_blocked"
+
+    # Redirect from localhost to public cloud AI endpoint is blocked BEFORE following
+    class _RedirectOpener:
+        def open(self, req: Any, timeout: float = 5.0) -> Any:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                302,
+                "Found",
+                hdrs={"Location": "https://api.openai.com/v1/chat/completions"},  # type: ignore[arg-type]
+                fp=None,
+            )
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: _RedirectOpener())
+    req = urllib.request.Request("http://127.0.0.1:11434/api/chat")
+    with pytest.raises(ProviderRuntimeError) as exc_redir:
+        runtime.safe_urlopen(req, timeout=5.0, local_only=True)
+    assert exc_redir.value.kind == "endpoint_blocked"
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_executes_exact_approved_pending_call_on_resume(tmp_path: Path) -> None:
+    from tracecase.agent.orchestrator import LocalQAAgentOrchestrator
+    from tracecase.agent.store import AgentTaskStore
+
+    executed: list[tuple[str, str]] = []
+
+    class _In(BaseModel):
+        action: str
+
+    class _Out(BaseModel):
+        done: bool
+
+    async def _handler(inp: BaseModel, _ctx: ToolExecutionContext) -> BaseModel:
+        assert isinstance(inp, _In)
+        executed.append(("sensitive_op", inp.action))
+        return _Out(done=True)
+
+    registry = QAToolRegistry()
+    registry.register(
+        QATool(
+            name="sensitive_op",
+            description="Sensitive operation",
+            input_schema=_In,
+            output_schema=_Out,
+            handler=_handler,
+            permission=ToolPermission.SENSITIVE,
+        )
+    )
+
+    # First run requests sensitive_op -> pauses awaiting approval
+    class _PlanAndPauseProvider:
+        name = "mock"
+        model = "mock"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def chat(self, messages: list[Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                return {"steps": [{"id": "s1", "description": "Run sensitive op"}]}
+            return {
+                "action_type": "tool_call",
+                "rationale": "Need sensitive op",
+                "tool_name": "sensitive_op",
+                "arguments": {"action": "rotate_token"},
+            }
+
+    store = AgentTaskStore(base_dir=tmp_path / "tasks")
+    orch = LocalQAAgentOrchestrator(provider=_PlanAndPauseProvider(), tool_registry=registry, task_store=store)
+    ctx = ToolExecutionContext(
+        project_id="p1",
+        allowed_permissions={ToolPermission.SENSITIVE},
+        require_approval_for={ToolPermission.SENSITIVE},
+    )
+    paused = await orch.run("Rotate test token", context=ctx)
+    assert paused.status == "awaiting_approval"
+    assert paused.pending_approval is not None
+    assert executed == []
+
+    # On resume, provider immediately returns 'complete' (does NOT repeat tool call)
+    class _CompleteOnlyProvider:
+        name = "mock"
+        model = "mock"
+
+        async def chat(self, messages: list[Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
+            return {"action_type": "complete", "rationale": "Done after approved tool", "summary": "Completed"}
+
+    paused.pending_approval.approved = True
+    resume_ctx = ToolExecutionContext(
+        run_id=paused.task_id,
+        project_id=paused.project_id,
+        allowed_permissions={ToolPermission.SENSITIVE},
+        require_approval_for={ToolPermission.SENSITIVE},
+        approved_call_keys={make_approval_key(paused.pending_approval.tool_name, paused.pending_approval.arguments)},
+    )
+    orch_resume = LocalQAAgentOrchestrator(provider=_CompleteOnlyProvider(), tool_registry=registry, task_store=store)
+    finished = await orch_resume.run("Rotate test token", context=resume_ctx, resume_state=paused)
+    assert finished.status == "completed"
+    # Exact approved pending call was executed before asking model for next decision!
+    assert executed == [("sensitive_op", "rotate_token")]
+    assert any(obs.tool_name == "sensitive_op" and obs.status == "ok" for obs in finished.observations)
+
+
+@pytest.mark.asyncio
+async def test_mutating_api_methods_require_approval_by_default() -> None:
+    from tracecase.agent.tools import create_default_tool_registry
+
+    registry = create_default_tool_registry()
+    ctx = ToolExecutionContext(run_id="r_op_gate")
+    res_post = await registry.invoke(
+        "execute_api_request",
+        {"method": "POST", "url": "http://127.0.0.1:9999/items", "json_body": {"name": "x"}},
+        ctx,
+    )
+    assert res_post.status == "approval_required"
+    res_del = await registry.invoke(
+        "execute_api_request",
+        {"method": "DELETE", "url": "http://127.0.0.1:9999/items/1"},
+        ctx,
+    )
+    assert res_del.status == "approval_required"
+
+
+def test_rollback_refuses_to_overwrite_unrelated_subsequent_edits(tmp_path: Path) -> None:
+    tc_path = tmp_path / "testcase.json"
+    tc_path.write_text(
+        json.dumps(
+            {
+                "id": "tc_conflict",
+                "name": "Conflict Test",
+                "start_url": "http://127.0.0.1:8000",
+                "browser": "chromium",
+                "steps": [
+                    {
+                        "number": 1,
+                        "element": {
+                            "tag_name": "button",
+                            "selector": "#original",
+                            "bounding_box": {"x": 0, "y": 0, "width": 10, "height": 10},
+                            "attributes": {"data-testid": "better"},
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = RepairHistoryStore(base_dir=tmp_path / "repairs")
+    proposal = store.propose_selector_repair(
+        testcase_id="tc_conflict",
+        step_number=1,
+        element=ElementInfo(
+            tag_name="button",
+            selector="#original",
+            bounding_box={"x": 0, "y": 0, "width": 10, "height": 10},
+            attributes={"data-testid": "better"},
+        ),
+        original_failure="timeout",
+    )
+    assert proposal is not None
+    store.record_validation_result(proposal.repair_id, passed=True, note="ok")
+    store.approve_repair(proposal.repair_id)
+    apply_repair_to_testcase(proposal.repair_id, testcase_path=tc_path, store=store, allowed_roots=[tmp_path])
+
+    # Simulate an unrelated subsequent manual edit
+    data = json.loads(tc_path.read_text(encoding="utf-8"))
+    data["steps"][0]["element"]["selector"] = "#manual-edit-later"
+    tc_path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Rollback refused"):
+        rollback_repair_on_testcase(proposal.repair_id, testcase_path=tc_path, store=store, allowed_roots=[tmp_path])
+
+
+def test_environment_isolation_in_corpus_and_execution_history(tmp_path: Path) -> None:
+    corpus_db = tmp_path / "corpus_env.db"
+    studio_db = tmp_path / "studio_env.db"
+    init_studio_db(studio_db)
+
+    tc_stg = TestCase(
+        id="tc_stg",
+        name="Checkout Staging",
+        start_url="https://staging.local/checkout",
+        browser="chromium",
+        created_at=datetime.now(),
+        viewport={"width": 1280, "height": 720},
+        user_agent="pytest",
+        total_duration=1.0,
+        total_steps=1,
+        steps=[Step(number=1, timestamp=0.1, action_type="click", description_short="pay", description_detailed="pay")],
+    )
+    tc_prd = TestCase(
+        id="tc_prd",
+        name="Checkout Production",
+        start_url="https://prod.local/checkout",
+        browser="chromium",
+        created_at=datetime.now(),
+        viewport={"width": 1280, "height": 720},
+        user_agent="pytest",
+        total_duration=1.0,
+        total_steps=1,
+        steps=[Step(number=1, timestamp=0.1, action_type="click", description_short="pay", description_detailed="pay")],
+    )
+    index_testcase(tc_stg, tmp_path / "stg.json", db_path=corpus_db, project_id="proj_x", environment="staging")
+    index_testcase(tc_prd, tmp_path / "prd.json", db_path=corpus_db, project_id="proj_x", environment="production")
+
+    conn = get_connection(studio_db)
+    now = datetime.now().isoformat()
+    with conn:
+        conn.execute(
+            "INSERT INTO execution_runs (id, project_id, environment, testcase_id, testcase_name, status, error_message, started_at) VALUES ('run_stg', 'proj_x', 'staging', 'tc_stg', 'Checkout Staging', 'failed', 'timeout', ?)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT INTO execution_runs (id, project_id, environment, testcase_id, testcase_name, status, error_message, started_at) VALUES ('run_prd', 'proj_x', 'production', 'tc_prd', 'Checkout Production', 'failed', 'timeout', ?)",
+            (now,),
+        )
+    conn.close()
+
+    retriever = LocalQAKnowledgeRetriever(corpus_db=corpus_db, studio_db=studio_db)
+    stg_bundle = retriever.retrieve("checkout", project_id="proj_x", environment="staging")
+    stg_ids = {i.id for i in stg_bundle.items}
+    assert "tc_tc_stg" in stg_ids
+    assert "run_run_stg" in stg_ids
+    assert "tc_tc_prd" not in stg_ids
+    assert "run_run_prd" not in stg_ids
+
+
+def test_telemetry_handles_missing_resource_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tracecase.telemetry as telemetry
+
+    monkeypatch.setattr(telemetry, "resource", None)
+    assert telemetry.get_memory_rss_mb() == 0.0
