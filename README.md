@@ -1,132 +1,122 @@
-# Tracecase
+<p align="center">
+  <img src="docs/assets/banner.jpg" alt="Tracecase — Record once, test everywhere." width="100%" />
+</p>
 
-**Record once, test everywhere.**
+<h1 align="center">Tracecase</h1>
 
-Tracecase turns real browser interactions into structured, reusable QA assets. Open a URL,
-perform a user flow once, and Tracecase writes a complete test case with screenshots, network
-activity, console output, and JavaScript errors. Replay it, analyze it with AI, generate
-Playwright automation, and run it in CI.
+<p align="center">
+  <strong>Record once, test everywhere.</strong><br/>
+  Turn real browser interactions into structured, replayable QA assets — with screenshots, network logs, accessibility audits, Web Vitals, AI analysis, and multi-framework code generation.
+</p>
 
-Tracecase comes in two forms:
-
-- **Tracecase Studio** — a full web application for recording, analyzing, and managing tests.
-- **Tracecase CLI** — a scriptable command-line tool for automation and CI pipelines.
-
-[![CI](https://github.com/Ganesh1110/Tracecase/actions/workflows/ci.yml/badge.svg)](https://github.com/Ganesh1110/Tracecase/actions/workflows/ci.yml)
-[![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/Ganesh1110/Tracecase/actions/workflows/ci.yml"><img src="https://github.com/Ganesh1110/Tracecase/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/Ganesh1110/Tracecase/releases"><img src="https://img.shields.io/badge/release-v0.3.0--beta.1-indigo.svg" alt="Release v0.3.0-beta.1" /></a>
+  <img src="https://img.shields.io/badge/python-3.13%2B-blue.svg" alt="Python 3.13+" />
+  <img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT" />
+</p>
 
 ---
 
-## Table of contents
+Tracecase comes in two forms:
 
-- [Why Tracecase](#why-tracecase)
-- [Feature highlights](#feature-highlights)
+- **Tracecase Studio** — a local-first web application for recording, replaying, auditing, and managing tests.
+- **Tracecase CLI** — a scriptable command-line tool for automation, code generation, MCP integrations, and CI pipelines.
+
+<p align="center">
+  <img src="docs/assets/studio-preview.jpg" alt="Tracecase Studio UI Preview" width="100%" />
+</p>
+
+---
+
+## Table of Contents
+
+- [Architecture](#architecture)
+- [Feature Highlights](#feature-highlights)
+  - [Core Recording & Replay](#core-recording--replay)
+  - [Quality Audits & Emulation (Phase 1)](#quality-audits--emulation-phase-1)
+  - [Multi-Engine & Code Generation (Phase 2)](#multi-engine--code-generation-phase-2)
+  - [AI Intelligence, Corpus & MCP](#ai-intelligence-corpus--mcp)
+  - [CI Quality Gate & Regression Intelligence](#ci-quality-gate--regression-intelligence)
 - [Requirements](#requirements)
 - [Installation](#installation)
-- [Quick start: Tracecase Studio](#quick-start-tracecase-studio)
-- [Quick start: CLI](#quick-start-cli)
-- [Tracecase Studio modules](#tracecase-studio-modules)
-- [AI configuration](#ai-configuration)
-- [How recording works](#how-recording-works)
-- [Output artifacts](#output-artifacts)
-- [CLI reference](#cli-reference)
-- [What gets captured](#what-gets-captured)
-- [Project structure](#project-structure)
+- [Quick Start: Tracecase Studio](#quick-start-tracecase-studio)
+- [Quick Start: CLI](#quick-start-cli)
+- [Multi-Engine & Grid APIs](#multi-engine--grid-apis)
+- [AI Configuration](#ai-configuration)
+- [Output Artifacts](#output-artifacts)
+- [Project Structure](#project-structure)
 - [Development](#development)
-- [Troubleshooting](#troubleshooting)
-- [Limitations](#limitations)
 - [Documentation](#documentation)
 - [License](#license)
 
 ---
 
-## Why Tracecase
+## Architecture
 
-- **Zero manual documentation.** Perform a flow once and get a structured, replayable test case.
-- **Visual evidence.** Every step includes a screenshot with the target element highlighted.
-- **Full context.** Network requests, console logs, and JavaScript errors are attached to steps.
-- **Three formats.** JSON for automation, Markdown for tickets, HTML for reviews and demos.
-- **AI-assisted QA.** Suggested assertions, selector audits, coverage gaps, and risk analysis.
-- **Automation ready.** Export standalone `pytest` + Playwright tests.
-- **Cross-browser.** Record and replay with Chromium, Firefox, or WebKit.
-- **Multi-tab support.** Captures and replays actions across new tabs, pop-ups, and
-  `target="_blank"` windows.
-- **Local and private.** Recordings stay on your machine. AI is optional and configurable.
-
-Tracecase is built for:
-
-- QA engineers documenting and automating manual test scenarios
-- Developers reporting bugs with full reproduction context
-- Teams building regression suites and test datasets for automation or AI tooling
+<p align="center">
+  <img src="docs/assets/architecture.jpg" alt="Tracecase Architecture Diagram" width="100%" />
+</p>
 
 ---
 
-## Feature highlights
+## Feature Highlights
 
-### Record and document
+### Core Recording & Replay
+- **Embedded Studio Recorder** — Headless browser streaming directly into Tracecase Studio via low-latency CDP screencast with live URL bar, back/forward/reload, multi-tab support, and JS dialog handling.
+- **CLI Headed Recording** — `tracecase record <url>` opens an interactive headed browser with an injected Start/Stop control panel.
+- **Strict Password Protection** — Password fields (`type="password"`) are masked (`********`) at capture and never written in plaintext to JSON, Markdown, HTML, or HAR exports.
+- **Deterministic Replay & Self-Healing** — Playwright replay with derived DOM/HTTP/console assertions and multi-tier self-healing locators (ID → name → CSS → text → XPath).
+- **Visual Regression Diffing** — Pixel-accurate screenshot comparison (`tracecase diff`, `replay --diff`) with threshold gating and diff overlays.
+- **Offline Network Mocking** — Export recorded traffic to HAR and replay offline (`--from-har`).
 
-- **Embedded Studio Recorder**: Stream headless browser interactions directly into Tracecase Studio with ultra-low latency (< 150 ms) CDP screencast, interactive canvas viewport, browser navigation controls (URL bar, back, forward, reload), multi-tab support, and JS dialog handlers with zero popups.
-- **CLI Headed Recording**: `tracecase record <url>` opens an interactive headed browser with an injected in-page control panel for standalone CLI workflows.
-- **Strict Password Protection**: Password fields (`type="password"`) are masked at capture (`********`) and never written in plaintext to `testcase.json`, `.md`, `.html`, or HAR exports.
-- Capture clicks, inputs, selects, checkboxes, key presses, and navigation
-- Screenshot per step with the target element outlined
-- Element metadata: CSS selector, XPath, text, placeholder, attributes, bounding box
-- Export to JSON, Markdown, and self-contained HTML
+### Quality Audits & Emulation (Phase 1)
+- **Geo-Location & Context Emulation** — Override latitude/longitude, accuracy, timezone, locale, user-agent, permissions, and extra headers during recording, replay, exploration, and Studio runs (`src/tracecase/emulation.py`).
+- **Localization Matrix Testing** — Execute flows across multiple locales (`en-US`, `fr-FR`, `es-ES`, `de-DE`, `ar-SA`, etc.), capture per-locale screenshots, and verify language switching (`src/tracecase/localization.py`).
+- **Offline Accessibility Audits (`axe-core`)** — Bundled `axe.min.js` runs completely offline during replay and autonomous exploration with WCAG violation summaries and severity filtering (`src/tracecase/accessibility.py`).
+- **Updated Device & Responsive Presets** — Modern mobile/tablet presets (including **iPhone 18**, **iPhone 16 Pro Max**, **Pixel 8 Pro**, **Galaxy S24 Ultra**, **iPad Pro 11**) and responsive breakpoint matrices (`src/tracecase/device_presets.py`).
+- **Web Vitals & Performance Budgets** — Capture LCP, CLS, INP, FCP, TTFB, and resource timings per page/step with pass/fail budget enforcement (`src/tracecase/performance.py`).
+- **DevTools Inspector** — Structured snapshots for DOM, cookies, local/session storage, console logs, and filtered network requests (`src/tracecase/devtools.py`).
 
-### Replay and validate
+### Multi-Engine & Code Generation (Phase 2)
+- **Selenium WebDriver Adapter (`tracecase[selenium]`)** — Optional adapter supporting local Chrome, Firefox, Microsoft Edge, native macOS Safari (`safaridriver`), and remote WebDriver URLs (`src/tracecase/engines/selenium/adapter.py`).
+- **Selenium 4 Grid Support** — Hub `/status` probing (nodes, slots, active sessions), Docker Compose YAML generator, and parallel browser-matrix execution (`src/tracecase/engines/selenium/grid.py`).
+- **Playwright Cloud–style Distributed Worker Pool** — Register remote/local `playwright run-server` WebSocket nodes (`ws://` / `wss://`), balance sessions across least-loaded workers, and run parallel matrices (`src/tracecase/engines/playwright/cloud.py`).
+- **Extended Browser Channels** — Host discovery and launch profiles for **Opera**, **Yandex**, **macOS Golden Gate** (Safari/WebKit), and **Internet Explorer** (honestly mapped to Edge IE Mode on Windows remote grid nodes) (`src/tracecase/engines/channels.py`).
+- **Multi-Framework Code Generation & Runners** (`src/tracecase/codegen/`):
+  - **Pytest + Playwright** (`pytest_exporter.py`)
+  - **Puppeteer** ESM/CJS + Node.js runner (`puppeteer_exporter.py`)
+  - **Cypress** E2E spec (`.cy.js`) + `npx cypress run` runner (`cypress_exporter.py`)
+  - **Vitest Browser Mode** (`.browser.test.ts`) + runner (`vitest_exporter.py`)
+  - **Taiko** script + `npx taiko` runner (`taiko_exporter.py`)
 
-- Deterministic replay with Playwright
-- Derived assertions from captured DOM, HTTP statuses, and console output
-- Multi-tier self-healing locators: ID, name, CSS, text, and XPath fallbacks
-- Pixel-accurate visual regression diffing
-- HAR-based offline network mocking
-- Multi-tab and pop-up synchronization
+### AI Intelligence, Corpus & MCP
+- **AI QA Analysis** — Assertion suggestions, selector fragility audits, coverage gap insights, workflow risk audits, and failure diagnosis (`src/tracecase/ai/`).
+- **Negative Test Mutation** — Generate boundary inputs, SQLi/XSS probes, skipped/repeated actions, and simulated network faults (`src/tracecase/mutation/`).
+- **Autonomous Exploration** — Crawl a site, map a navigation graph, collect accessibility & Web Vitals signals, and plan requirements (`src/tracecase/exploration/`).
+- **Agent Testing & Assurance** — Evaluate local LLMs, tool-calling bots, guardrails, hallucination checks, and multi-turn flows inside Studio (`AgentTesting.jsx`).
+- **SQLite FTS5 Corpus & BM25 Search** — Index and search recorded tests, selectors, URLs, and endpoints (`src/tracecase/index/`).
+- **Stdio MCP Server** — Connect your test corpus to Claude Desktop, Cursor, or Antigravity via `tracecase mcp` (`search_testcases`, `get_testcase`, `coverage_report`).
 
-### AI QA intelligence
-
-- Assertion recommendations from recorded evidence
-- Selector fragility audit with resilient locator suggestions
-- Corpus coverage insights and test-gap analysis
-- Workflow risk audit
-- Failure diagnosis with root cause and remediation advice
-- Natural-language test assistant over your repository
-
-### Automation and CI
-
-- Standalone `pytest` + Playwright code generation
-- Negative test generation: boundary values, injection probes, network faults
-- Smart regression selection with explainable decisions
-- CI quality gate with regression drift classification
-- Markdown and JSON manifests for PRs and pipelines
-
-### Corpus and integrations
-
-- SQLite FTS5 full-text search with BM25 ranking
-- Coverage analytics across domains, routes, and endpoints
-- MCP server for Claude Desktop, Cursor, and other AI tools
-- Storage inspection and artifact pruning
+### CI Quality Gate & Regression Intelligence
+- Git diff change mapping, impact analysis, risk scoring, and time-budgeted smart regression selection (`src/tracecase/intelligence/`).
+- CI quality gate with drift classification and reporters for **Markdown**, **JSON**, **JUnit**, and **SARIF 2.1.0** (`src/tracecase/ci/`).
+- Storage inspection and artifact pruning (`tracecase storage`).
 
 ---
 
 ## Requirements
 
-- Python 3.13 or newer
-- [Playwright](https://playwright.dev/python/) and a Playwright browser
-- Node.js 18+ only if you want to rebuild the Studio web UI
+- **Python 3.13+**
+- **Playwright** browser binaries (`playwright install chromium`)
+- **Node.js 18+** (optional — only needed to rebuild the Studio UI or run Puppeteer/Cypress/Vitest/Taiko generated tests)
+- **Selenium** (optional — `pip install "tracecase[selenium]"`)
 
 ---
 
 ## Installation
 
-### From PyPI
-
-```bash
-pip install tracecase
-playwright install chromium
-```
-
-### From source
+### From Source (Recommended)
 
 ```bash
 git clone https://github.com/Ganesh1110/Tracecase.git
@@ -139,581 +129,210 @@ pip install -e ".[dev]"
 playwright install chromium
 ```
 
-### Verify the installation
+### Optional Selenium Extra
+
+```bash
+pip install -e ".[selenium]"
+```
+
+### Verify Installation
 
 ```bash
 tracecase check
 tracecase version
+tracecase devices
 ```
 
 ---
 
-## Quick start: Tracecase Studio
-
-Studio is the recommended starting point. It provides a web UI for recording, replaying,
-analyzing, and managing tests.
+## Quick Start: Tracecase Studio
 
 ```bash
 tracecase ui
 ```
 
-This starts the Studio at `http://127.0.0.1:8000` and opens your browser automatically.
+Open **http://127.0.0.1:8000** in your browser.
 
 ```bash
-tracecase ui --port 8080        # use a different port
-tracecase ui --no-browser       # do not open a browser automatically
-tracecase ui --host 0.0.0.0     # allow access from other machines on the network
+tracecase ui --port 8080        # custom port
+tracecase ui --no-browser       # do not open browser automatically
+tracecase ui --host 0.0.0.0     # expose on local network
 ```
-
-The web UI is prebuilt and included with the package. Rebuild it only if you change frontend
-code:
-
-```bash
-cd frontend
-npm install
-npm run build
-```
-
-#### Recording inside Tracecase Studio
-1. Navigate to **Browser Recorder** (`/recorder`) in the sidebar.
-2. Enter the target web application URL and optional test case name.
-3. Click **Start Recording**. A headless Chromium session launches on the backend and streams live frames directly into the embedded viewport canvas with zero popup windows.
-4. Interact directly with the application inside the canvas: click, type, submit forms, open new tabs, and respond to JavaScript dialogs.
-5. Watch the live step timeline and network/console diagnostics update in real-time alongside the viewport.
-6. Click **Stop & Save** to finalize the test case (`testcase.json`, `testcase.md`, and `testcase.html`). Passwords entered in password fields are automatically masked.
-
-For a guided walkthrough, see the [QA Demo Guide](docs/DEMO_GUIDE.md).
-
----
-
-## Quick start: CLI
-
-Record a flow:
-
-```bash
-tracecase record https://example.com --output ./my_test
-```
-
-With options:
-
-```bash
-tracecase record https://example.com -o ./tests -n "Login Flow" -b firefox
-```
-
-A browser opens with a control panel. Click **Start**, perform your actions, then click **Stop**.
-Tracecase saves the test case and closes the session.
-
----
-
-## Tracecase Studio modules
 
 | Module | What it does |
 |--------|--------------|
 | **Overview** | Workspace dashboard for tests, runs, and quality signals |
-| **Projects** | Group test assets by product or team |
-| **Test Cases** | Browse, inspect, and replay recorded tests |
-| **Test Suites** | Organize tests into suites |
-| **Browser Recorder** | Record a live flow into a test case |
-| **Test Executions** | Run and monitor replay batches and browser matrices |
-| **Execution History** | Review past runs and outcomes |
-| **Reports** | Generate and download execution reports |
-| **Visual Regression** | Compare screenshots and inspect visual diffs |
-| **CI Quality Gate** | Review CI runs, gate status, and regression drift |
-| **Smart Regression** | Select the highest-value tests within a time budget |
-| **Autonomous Exploration** | Crawl a site, map a navigation graph, and plan requirements |
-| **AI Test Assistant** | Chat with an assistant connected to your test repository |
-| **Test Analysis** | Assertion suggestions, selector audit, coverage, and risk audit |
-| **Negative Test Generation** | Generate edge-case and security-style variations |
-| **Test Repository** | Full-text search across indexed tests |
-| **Code Generator** | Produce ready-to-run pytest + Playwright scripts |
-| **Network Inspector** | Inspect recorded network activity |
-| **MCP Integrations** | Connect the corpus to AI coding tools |
-| **Settings** | Configure browser defaults, AI provider, and theme |
-| **Storage Management** | Inspect usage and prune artifacts |
+| **Projects / Test Cases / Suites** | Organize, inspect, and replay recorded flows |
+| **Browser Recorder** | Embedded live browser recording with device, geo & locale emulation |
+| **Test Executions & History** | Run browser matrices and inspect historical outcomes |
+| **Visual Regression** | Pixel diffing and baseline comparisons |
+| **Autonomous Exploration** | Site crawl with navigation graph, a11y, and Web Vitals |
+| **Agent Testing** | Guardrails, hallucination, and tool-calling eval suites |
+| **AI Test Assistant & Analysis** | Repository chat, assertions, selector audit, risk analysis |
+| **Negative Test Generation** | Boundary, injection, and network-fault variations |
+| **Code Generator** | Export Pytest, Puppeteer, Cypress, Vitest, or Taiko tests |
+| **CI Quality Gate & Smart Regression** | Drift classification, gate status, and prioritized selection |
+| **Network & DevTools Inspector** | Inspect network, console, DOM, cookies, and storage |
+| **MCP Integrations & Settings** | Corpus MCP setup, AI provider config, and themes |
 
 ---
 
-## AI configuration
+## Quick Start: CLI
 
-AI features are optional. Heuristic analysis, replay, search, code generation, and visual
-diffing work fully offline.
+```bash
+# Record a flow
+tracecase record https://example.com -o ./recordings/demo
 
-Configure the provider in **Settings → AI Intelligence Provider**:
+# Replay with self-healing and visual diff
+tracecase replay ./recordings/demo/testcase.json --headed --heal --diff
+
+# Generate standalone pytest + Playwright test
+tracecase codegen ./recordings/demo/testcase.json -o ./tests/test_demo.py
+
+# Analyze with heuristics (or add --ai for Ollama / OpenAI-compatible)
+tracecase analyze ./recordings/demo/testcase.json
+
+# Generate negative test mutations
+tracecase mutate ./recordings/demo/testcase.json -o ./mutations/
+
+# Index & search corpus
+tracecase index ./recordings/
+tracecase search "login"
+
+# Start MCP server for AI coding agents
+tracecase mcp
+
+# Run CI quality gate
+tracecase ci --base origin/main --budget 180s --gate standard
+```
+
+### Multi-Framework Codegen (Python API)
+
+```python
+from pathlib import Path
+from tracecase.models import TestCase
+from tracecase.codegen import (
+    PytestExporter,
+    PuppeteerExporter,
+    CypressExporter,
+    VitestBrowserExporter,
+    TaikoExporter,
+)
+
+tc = TestCase.model_validate_json(Path("recordings/demo/testcase.json").read_text())
+
+PytestExporter().export(tc, Path("out/test_demo.py"))
+PuppeteerExporter().export(tc, Path("out/demo.mjs"))
+CypressExporter().export(tc, Path("out/demo.cy.js"))
+VitestBrowserExporter().export(tc, Path("out/demo.browser.test.ts"))
+TaikoExporter().export(tc, Path("out/demo.js"))
+```
+
+---
+
+## Multi-Engine & Grid APIs
+
+When Tracecase Studio is running (`http://127.0.0.1:8000`):
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/engines/capabilities` | Host-verified readiness for Playwright, Selenium, and Appium |
+| `GET` | `/api/engines/channels` | Extended browser channels (Opera, Yandex, Golden Gate, IE Mode) |
+| `GET` | `/api/engines/selenium/grid/status?hub_url=...` | Probe Selenium 4 Grid hub nodes, slots & active sessions |
+| `GET` | `/api/engines/selenium/grid/compose` | Generate Docker Compose YAML for a local Selenium Grid |
+| `POST` | `/api/testcases/{id}/selenium-grid` | Run a TestCase across browsers on a Selenium Grid hub |
+| `GET` | `/api/engines/playwright/cloud/nodes` | List registered Playwright WebSocket worker nodes |
+| `POST` | `/api/engines/playwright/cloud/nodes` | Register a remote/local `playwright run-server` node |
+| `DELETE` | `/api/engines/playwright/cloud/nodes/{node_id}` | Remove a Playwright worker node |
+| `GET` | `/api/devices/presets` | Mobile/tablet emulation presets & responsive breakpoints |
+| `GET` | `/api/locales/matrix` | Available localization matrix profiles |
+| `POST` | `/api/testcases/{id}/accessibility` | Run offline `axe-core` audit |
+| `POST` | `/api/testcases/{id}/performance` | Capture Web Vitals & check performance budgets |
+| `POST` | `/api/testcases/{id}/locales` | Run multi-locale matrix & verify language switching |
+
+---
+
+## AI Configuration
+
+AI features are optional. Heuristic analysis, replay, search, accessibility, Web Vitals, visual diffing, and code generation work fully offline.
+
+Configure in **Settings → AI Intelligence Provider**:
 
 | Provider | Use case | Default endpoint | Default model |
 |----------|----------|------------------|---------------|
-| `openai` | Hosted or local OpenAI-compatible server (vLLM, LM Studio, llama.cpp) | `http://127.0.0.1:8000/v1` | `default` |
+| `openai` | Hosted or local OpenAI-compatible (vLLM, LM Studio, llama.cpp) | `http://127.0.0.1:8000/v1` | `default` |
 | `ollama` | Local Ollama server | `http://127.0.0.1:11434` | `llama3` |
 | `null` | Deterministic heuristics only | — | — |
 
-For an OpenAI-compatible endpoint, the base URL must include `/v1`. Use the endpoint and model
-provided by your platform or infrastructure team:
-
-```text
-Provider Type:  OpenAI / Compatible Endpoint (vLLM, LMStudio)
-Model:          <your-model-name>
-Base URL:       https://<your-llm-host>/v1
-API Key:        <your-api-key, or blank if not required>
-```
-
-Verify the endpoint:
-
-```bash
-curl -s https://<your-llm-host>/v1/models
-```
-
-Privacy: heuristic analysis is local. When a hosted provider is enabled, test metadata such as
-step descriptions, URLs, selectors, and error text is sent to that endpoint. Do not record
-production secrets or customer data while a hosted AI provider is enabled.
-
 ---
 
-## How recording works
-
-1. Run `tracecase record <url> -o <output-dir>`, or use **Browser Recorder** in Studio.
-2. A browser window opens with the Tracecase control panel.
-3. Click **Start** in the panel.
-4. Perform your test actions.
-5. Click **Stop**. Tracecase saves the test case and closes the session.
-
-The control panel tracks the number of captured steps and is excluded from every screenshot.
-
-```text
-[ Browser interaction ]
-          |
-          v
-   tracecase record  ---> testcase.json + Markdown + HTML + screenshots
-          |
-          +---> replay    ---> assertions, self-healing, visual diff
-          +---> codegen   ---> pytest + Playwright script
-          +---> analyze   ---> risks, assertions, negative scenarios
-          +---> mutate    ---> negative and edge-case test cases
-          +---> index     ---> SQLite FTS5 corpus
-          |         |
-          |         +---> search / coverage / mcp
-          +---> ci        ---> quality gate and regression selection
-```
-
----
-
-## Output artifacts
-
-After a recording, the output directory contains:
+## Output Artifacts
 
 ```text
 output/
 ├── screenshots/
 │   ├── 001_click_login-button.png
-│   ├── 002_input_email-field.png
-│   └── ...
+│   └── 002_input_email-field.png
 ├── testcase.json    # Machine-readable test case
 ├── testcase.md      # Markdown documentation
-└── testcase.html    # Self-contained visual report
-```
-
-The JSON model includes metadata, ordered steps, element details, screenshots, network requests,
-console logs, and page errors.
-
----
-
-## CLI reference
-
-### Core commands
-
-| Command | Description |
-|---------|-------------|
-| `tracecase record <url> -o <dir>` | Record a browser flow and generate a test case |
-| `tracecase ui` | Launch Tracecase Studio |
-| `tracecase check` | Verify dependencies and Playwright browsers |
-| `tracecase version` | Print version and system information |
-
-### `tracecase record`
-
-Record browser actions and generate a test case.
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--output` | `-o` | Output directory for test case files | required |
-| `--name` | `-n` | Test case name | generated from the URL |
-| `--browser` | `-b` | Browser: `chromium`, `firefox`, `webkit` | `chromium` |
-| `--headless` | | Run without a visible window | `false` |
-| `--timeout` | `-t` | Action timeout in milliseconds | `30000` |
-
-### `tracecase ui`
-
-Launch the Tracecase Studio web application.
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--host` | `-h` | Bind host address | `127.0.0.1` |
-| `--port` | `-p` | Bind port | `8000` |
-| `--browser` / `--no-browser` | | Open a browser window automatically | `true` |
-
-### Replay and validation
-
-#### `tracecase replay`
-
-Replay a recorded test case, evaluate assertions, and optionally heal selectors.
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--output` / `-o` | Directory for `replay.json` and screenshots | none |
-| `--heal` | Try fallback selectors when the recorded selector is missing | `false` |
-| `--assert` / `--no-assert` | Evaluate derived assertions | enabled |
-| `--from-har` | Fulfill network requests from a recorded HAR | none |
-| `--headed` | Show the browser window | `false` |
-| `--timeout` / `-t` | Action timeout in milliseconds | `30000` |
-| `--diff` / `--no-diff` | Perform visual screenshot comparison | `false` |
-| `--diff-threshold` | Tolerance percentage for visual diff | `0.1` |
-| `--diff-fail` / `--no-diff-fail` | Fail replay if visual diff exceeds threshold | `false` |
-
-Exit codes: `0` passed, `1` assertion or visual diff failed, `2` infrastructure error.
-
-```bash
-tracecase replay ./recordings/example/testcase.json --headed --heal
-tracecase replay ./recordings/example/testcase.json --diff --diff-threshold 0.5 --diff-fail
-```
-
-#### `tracecase diff`
-
-Compare two images pixel-by-pixel and optionally save a highlighted diff overlay.
-
-```bash
-tracecase diff baseline.png candidate.png
-tracecase diff baseline.png candidate.png -o diff.png --threshold 0.5
-```
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--output` | `-o` | Path to save the highlighted diff image | none |
-| `--threshold` | `-t` | Tolerance percentage | `0.1` |
-
-#### `tracecase export-har`
-
-Export recorded network activity to a HAR file for offline replay.
-
-```bash
-tracecase export-har ./recordings/example/testcase.json -o ./recordings/example/network.har
-tracecase replay ./recordings/example/testcase.json --from-har ./recordings/example/network.har
-```
-
-### Automation
-
-#### `tracecase codegen`
-
-Generate a standalone `pytest` + Playwright test module.
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--output` | `-o` | Output Python test file path | `test_<name>.py` |
-| `--har` | | HAR file for offline route mocking | none |
-
-```bash
-tracecase codegen ./recordings/example/testcase.json
-tracecase codegen ./recordings/example/testcase.json -o ./tests/test_checkout.py --har ./recordings/example/network.har
-pytest ./tests/test_checkout.py -v
-```
-
-#### `tracecase mutate`
-
-Synthesize negative test cases from a recorded flow.
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--output` | `-o` | Output directory for mutations | `<testcase_dir>/mutations` |
-| `--strategy` | `-s` | `all`, `inputs`, `actions`, `network` | `all` |
-| `--limit` | `-n` | Maximum number of variations | `20` |
-
-Strategies include empty and boundary inputs, SQL injection and XSS probes, Unicode edge cases,
-skipped or repeated actions, and simulated HTTP errors or latency.
-
-```bash
-tracecase mutate ./recordings/example/testcase.json -o ./mutations/
-tracecase mutate ./recordings/example/testcase.json --strategy inputs --limit 5
-```
-
-### AI and intelligence
-
-#### `tracecase analyze`
-
-Analyze a recorded flow with heuristics and optional AI enrichment.
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--output` | `-o` | Directory to save `analysis.json` | test case directory |
-| `--ai` | | Enable AI enrichment | `false` |
-| `--provider` | | `null`, `ollama`, `openai` | `null` |
-| `--base-url` | | Provider endpoint URL | per provider |
-| `--model` | `-m` | Model name | per provider |
-
-```bash
-# Offline heuristics
-tracecase analyze ./recordings/example/testcase.json
-
-# Local Ollama
-tracecase analyze ./recordings/example/testcase.json --ai
-
-# OpenAI-compatible endpoint
-tracecase analyze ./recordings/example/testcase.json --ai \
-  --provider openai \
-  --base-url https://<your-llm-host>/v1 \
-  --model <your-model-name>
-```
-
-### Corpus and integrations
-
-#### `tracecase index`
-
-Index a directory of `testcase.json` files into a local SQLite FTS5 database.
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--db` | Path to the SQLite corpus database | local default |
-| `--clear` | Wipe the database before indexing | `false` |
-
-```bash
-tracecase index ./recordings/
-tracecase index ./recordings/ --db ./corpus.db --clear
-```
-
-#### `tracecase search`
-
-Search indexed tests and actions with BM25 ranking.
-
-| Option | Short | Description | Default |
-|--------|-------|-------------|---------|
-| `--db` | | Path to the SQLite corpus database | local default |
-| `--limit` | `-n` | Maximum number of results | `10` |
-
-```bash
-tracecase search "Payment"
-tracecase search "login" --limit 5
-```
-
-#### `tracecase coverage`
-
-Analyze coverage across domains, start URLs, and network endpoints.
-
-```bash
-tracecase coverage
-tracecase coverage --db ./corpus.db
-```
-
-#### `tracecase mcp`
-
-Start a stdio Model Context Protocol server exposing the corpus to AI tools.
-
-```bash
-tracecase mcp
-tracecase mcp --db ./corpus.db
-```
-
-Tools exposed: `search_testcases`, `get_testcase`, and `coverage_report`.
-
-Example Claude Desktop configuration:
-
-```json
-{
-  "mcpServers": {
-    "tracecase": {
-      "command": "/path/to/.venv/bin/tracecase",
-      "args": ["mcp", "--db", "/path/to/.tracecase/corpus.db"]
-    }
-  }
-}
-```
-
-### Advanced regression and CI
-
-These commands power the predictive regression and CI workflows. Run
-`tracecase <command> --help` for the full option list.
-
-| Command | Description |
-|---------|-------------|
-| `tracecase changes` | Analyze git changes, diffs, selectors, routes, and symbols |
-| `tracecase map` | Map test cases to application routes, selectors, and files |
-| `tracecase impact` | Identify tests impacted by code changes with confidence scores |
-| `tracecase risk` | Score and rank regression risk per test |
-| `tracecase select` | Select tests using change risk and execution constraints |
-| `tracecase explain` | Explain why tests were selected, excluded, or flagged |
-| `tracecase report` | Generate a Markdown report or CI/PR JSON manifest |
-| `tracecase run` | Execute tests with intelligent regression selection |
-| `tracecase ci` | Run the CI quality gate with regression selection and reporting |
-| `tracecase ci-upload` | Upload an exported CI manifest to Tracecase Studio |
-| `tracecase benchmark` | Benchmark sequential, parallel, and pooled execution |
-| `tracecase storage` | Inspect storage usage and prune execution artifacts |
-
-```bash
-tracecase ci --base origin/main --budget 180s --gate standard
-tracecase ci --base HEAD~1 --target HEAD --concurrency 4 --browser chromium
-```
-
-### Maintenance
-
-#### `tracecase clean`
-
-Wipe the local corpus database and/or recorded artifacts.
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--db` / `--no-db` | Clear the local SQLite corpus database | enabled |
-| `--recordings` / `--no-recordings` | Remove the local `./recordings` directory | disabled |
-| `--all` / `-a` | Remove both the database and recordings | disabled |
-| `--db-path` | Path to a custom corpus database | local default |
-
-```bash
-tracecase clean --db
-tracecase clean --all
-```
-
-Warning: `--all` deletes local recordings.
-
-#### `tracecase storage`
-
-Inspect disk usage and prune replay artifacts.
-
-```bash
-tracecase storage
-tracecase storage --diffs --dry-run
-tracecase storage --older-than 14 --keep-latest 10
-tracecase storage --failures-only --max-mb 500
+├── testcase.html    # Self-contained visual report
+└── devtools.json    # Optional DOM, storage, cookies, console & network snapshot
 ```
 
 ---
 
-## What gets captured
-
-- Clicks and double-clicks
-- Text input, debounced
-- Select, checkbox, and radio changes
-- Special key presses such as Enter, Escape, and Tab
-- CSS selector, XPath, tag name, text, placeholder, and bounding box per element
-- One screenshot per step with the target element outlined
-- Network requests and responses with headers, bodies, status, and timing
-- Browser console messages
-- Uncaught JavaScript errors
-- Multi-tab tracking (`page_id`) across pop-ups and new windows
-
----
-
-## Project structure
+## Project Structure
 
 ```text
-tracecase/
+Tracecase/
 ├── src/tracecase/
-│   ├── cli.py             # Typer CLI commands
-│   ├── recorder.py        # Recording session and export orchestration
-│   ├── browser.py         # Playwright browser management
-│   ├── events.py          # DOM event capture and element extraction
-│   ├── control_panel.py   # In-browser Start/Stop panel
-│   ├── screenshot.py      # Screenshot capture, highlighting, panel hiding
-│   ├── models.py          # Pydantic data models
-│   ├── exporters/         # JSON, Markdown, and HTML exporters
-│   ├── replay/            # Replay engine, assertions, HAR, self-healing
-│   ├── codegen/           # Pytest Playwright code generator
-│   ├── ai/                # Heuristic and LLM flow analysis
-│   ├── index/             # SQLite FTS5 corpus index and search
-│   ├── mcp/               # Stdio Model Context Protocol server
-│   ├── mutation/          # Negative scenario generator
-│   ├── ui/                # FastAPI backend and prebuilt Studio frontend
-│   └── templates/         # Jinja2 report templates
-├── frontend/              # React + Vite source for Tracecase Studio
-├── docs/                  # User guide and demo guide
-└── tests/                 # Unit and integration tests
+│   ├── cli.py              # Typer CLI commands
+│   ├── recorder.py         # Recording session orchestration
+│   ├── emulation.py        # Geo, timezone, locale & device emulation
+│   ├── localization.py     # Multi-locale matrix & language verification
+│   ├── accessibility.py    # Offline axe-core audits
+│   ├── performance.py      # Web Vitals & budget evaluation
+│   ├── devtools.py         # DevTools inspector & snapshots
+│   ├── device_presets.py   # Mobile/desktop & breakpoint presets
+│   ├── vendor/axe.min.js   # Bundled axe-core runtime
+│   ├── engines/
+│   │   ├── playwright/     # Operational Playwright adapter & Cloud WS pool
+│   │   ├── selenium/       # Selenium WebDriver adapter & Grid hub runner
+│   │   ├── appium/         # Appium capability profile (planned)
+│   │   └── channels.py     # Opera, Yandex, Golden Gate & Edge IE Mode
+│   ├── codegen/            # Pytest, Puppeteer, Cypress, Vitest & Taiko exporters
+│   ├── replay/             # Replay, assertions, self-healing, HAR & visual diff
+│   ├── ai/                 # Heuristic & LLM flow analysis
+│   ├── mutation/           # Negative & edge-case test synthesis
+│   ├── exploration/        # Autonomous site crawling & navigation graph
+│   ├── intelligence/       # Git change impact, risk scoring & selection
+│   ├── ci/                 # Quality gate, drift & SARIF/JUnit/MD/JSON reporters
+│   ├── index/              # SQLite FTS5 corpus store & BM25 search
+│   ├── mcp/                # Stdio Model Context Protocol server
+│   ├── streaming/          # CDP screencast & interactive Studio recorder
+│   └── ui/                 # FastAPI backend & prebuilt Studio frontend
+├── frontend/               # React + Vite source for Tracecase Studio
+├── docs/                   # Guides, specs & README visual assets
+└── tests/                  # Unit, Studio, and real-browser integration tests
 ```
 
 ---
 
 ## Development
 
-### Setup
-
 ```bash
-git clone https://github.com/Ganesh1110/Tracecase.git
-cd Tracecase
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-playwright install chromium
+# Run tests
+.venv/bin/pytest tests/test_phase1_core.py tests/test_phase1_studio.py tests/test_phase1_browser_integration.py -v
+.venv/bin/pytest tests/test_selenium_adapter.py tests/test_selenium_grid.py tests/test_engine_registry.py tests/test_playwright_cloud.py tests/test_extended_channels.py -v
+.venv/bin/pytest tests/test_puppeteer_codegen.py tests/test_cypress_codegen.py tests/test_vitest_codegen.py tests/test_taiko_codegen.py -v
+
+# Lint & format
+.venv/bin/ruff check src/ tests/
+.venv/bin/ruff format src/ tests/
+
+# Frontend dev & build
+cd frontend && npm install && npm run build
 ```
-
-### Tests
-
-```bash
-pytest                   # all tests
-pytest -m "not slow"     # skip slow tests
-pytest --cov=tracecase   # with coverage
-```
-
-### Linting and type checking
-
-```bash
-ruff check src/ tests/
-ruff format src/ tests/
-mypy src/tracecase --ignore-missing-imports
-```
-
-### Frontend development
-
-```bash
-cd frontend
-npm install
-npm run dev      # Vite dev server on http://localhost:3000, proxies /api to port 8000
-npm run build    # rebuild the bundled UI into src/tracecase/ui/static
-```
-
-Run `tracecase ui --no-browser` in another terminal while using the Vite dev server.
-
----
-
-## Troubleshooting
-
-### The Studio page is blank or shows "Static UI not found"
-
-Rebuild the frontend:
-
-```bash
-cd frontend
-npm install
-npm run build
-cd ..
-tracecase ui
-```
-
-### Port 8000 is already in use
-
-```bash
-tracecase ui --port 8080
-```
-
-### Playwright browser fails to launch
-
-```bash
-playwright install --with-deps chromium
-```
-
-### AI returns heuristic results only
-
-1. Confirm the endpoint is reachable with `curl`.
-2. Confirm the provider is `openai` or `ollama` in **Settings**.
-3. Confirm the base URL includes `/v1` for OpenAI-compatible servers.
-4. Switch to `null` (heuristics only) if the network is restricted.
-
-### A replay step cannot find an element
-
-```bash
-tracecase replay ./recordings/example/testcase.json --timeout 60000 --heal
-```
-
-For more, see the [Comprehensive User Guide](docs/USER_GUIDE.md).
-
----
-
-## Limitations
-
-- Desktop web only. Mobile apps and API-only testing are not covered.
-- AI output is advisory. Assertions and test drafts require human review.
-- Hosted AI providers receive test metadata; use heuristics-only mode for sensitive data.
 
 ---
 
@@ -721,6 +340,7 @@ For more, see the [Comprehensive User Guide](docs/USER_GUIDE.md).
 
 - [Comprehensive User Guide](docs/USER_GUIDE.md)
 - [QA Demo Guide](docs/DEMO_GUIDE.md)
+- [Studio End-to-End Flows](docs/STUDIO_END_TO_END_FLOWS.md)
 - [Changelog](CHANGELOG.md)
 
 ---
