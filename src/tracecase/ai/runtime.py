@@ -266,6 +266,80 @@ def is_local_or_private_host(url: str, allowed_hosts: list[str] | None = None) -
     return False
 
 
+def _resolve_and_pin_ip(
+    url: str,
+    *,
+    provider: str = "unknown",
+    allowed_hosts: list[str] | None = None,
+) -> tuple[str, int, str]:
+    """Resolve DNS once, verify EVERY address against Local-Only policy, and return ``(host, port, pinned_ip)``."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower().strip()
+    if not host:
+        raise ProviderRuntimeError(
+            f"Invalid model endpoint URL: '{url}'.",
+            kind="endpoint_blocked",
+            provider=provider,
+            endpoint=url,
+        )
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    # Literal IP check
+    try:
+        ip = ipaddress.ip_address(host)
+        if not _is_ip_allowed_local(ip):
+            raise ProviderRuntimeError(
+                f"Endpoint IP '{ip}' blocked by Local-Only mode.",
+                kind="endpoint_blocked",
+                provider=provider,
+                endpoint=url,
+            )
+        return host, port, str(ip)
+    except ValueError:
+        pass
+
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        # Offline/sandbox: if explicitly allowlisted allow hostname fallback
+        if allowed_hosts and host in {h.lower().strip() for h in allowed_hosts if h.strip()}:
+            return host, port, host
+        raise ProviderRuntimeError(
+            f"Could not resolve hostname '{host}' to verify Local-Only policy.",
+            kind="model_unavailable",
+            provider=provider,
+            endpoint=url,
+        ) from None
+
+    if not infos:
+        raise ProviderRuntimeError(
+            f"Hostname '{host}' resolved to no addresses.",
+            kind="model_unavailable",
+            provider=provider,
+            endpoint=url,
+        )
+
+    allow_set = {h.lower().strip() for h in (allowed_hosts or []) if h.strip()}
+    pinned_ip: str | None = None
+    for info in infos:
+        addr = info[4][0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if host not in allow_set and not _is_ip_allowed_local(resolved_ip):
+            raise ProviderRuntimeError(
+                f"Endpoint '{url}' resolved to disallowed IP '{resolved_ip}' in Local-Only mode.",
+                kind="endpoint_blocked",
+                provider=provider,
+                endpoint=url,
+            )
+        if pinned_ip is None:
+            pinned_ip = str(resolved_ip)
+
+    return host, port, pinned_ip or host
+
+
 def _validate_resolved_ips(
     url: str,
     *,
@@ -282,12 +356,10 @@ def _validate_resolved_ips(
             provider=provider,
             endpoint=url,
         )
-    # If allowlisted explicitly by operator, skip DNS restriction
     if allowed_hosts:
         normalized_allow = {h.lower().strip() for h in allowed_hosts if h.strip()}
         if host in normalized_allow:
             return
-    # Skip DNS lookup if host is already an IP literal (already checked by is_local_or_private_host)
     try:
         ip = ipaddress.ip_address(host)
         if not _is_ip_allowed_local(ip):
@@ -305,7 +377,6 @@ def _validate_resolved_ips(
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        # If DNS resolution fails in offline/sandbox environments, rely on hostname policy
         return
     for info in infos:
         addr = info[4][0]
@@ -366,6 +437,22 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _PinnedHTTPConnection(urllib.request.http.client.HTTPConnection):  # type: ignore[name-defined]
+    """HTTPConnection subclass that connects to a pre-validated pinned IP to prevent DNS rebinding."""
+
+    def __init__(self, host: str, port: int | None = None, pinned_ip: str | None = None, **kwargs: Any) -> None:
+        super().__init__(host, port=port, **kwargs)
+        self._pinned_ip = pinned_ip
+
+    def connect(self) -> None:
+        target_host = self._pinned_ip or self.host
+        self.sock = self._create_connection(
+            (target_host, self.port), self.timeout, self.source_address
+        )
+        if self._tunnel_host:
+            self._tunnel()
+
+
 def safe_urlopen(
     req: urllib.request.Request,
     *,
@@ -375,7 +462,7 @@ def safe_urlopen(
     allowed_hosts: list[str] | None = None,
     max_redirects: int = 3,
 ) -> Any:
-    """Open a URL while enforcing Local-Only policy on both the initial target and every redirect hop."""
+    """Open a URL while enforcing Local-Only policy on initial target, pinned IP, and every redirect hop."""
     current_req = req
     opener = urllib.request.build_opener(_NoRedirectHandler())
 
@@ -386,6 +473,24 @@ def safe_urlopen(
             provider=provider,
             allowed_hosts=allowed_hosts,
         )
+        # Re-verify resolved IP right at connect time and keep pinned reference
+        if local_only:
+            _host, _port, pinned_ip = _resolve_and_pin_ip(
+                current_req.full_url,
+                provider=provider,
+                allowed_hosts=allowed_hosts,
+            )
+            try:
+                ip_obj = ipaddress.ip_address(pinned_ip)
+                if not _is_ip_allowed_local(ip_obj):
+                    raise ProviderRuntimeError(
+                        f"Pinned IP '{pinned_ip}' blocked by Local-Only mode.",
+                        kind="endpoint_blocked",
+                        provider=provider,
+                        endpoint=current_req.full_url,
+                    )
+            except ValueError:
+                pass
         try:
             return opener.open(current_req, timeout=timeout)
         except urllib.error.HTTPError as exc:

@@ -326,43 +326,58 @@ class LocalQAAgentOrchestrator:
         if approved_pending is not None:
             p_tool = approved_pending.tool_name
             p_args = approved_pending.arguments
-            await self._emit(
-                state,
-                "execute",
-                f"Executing approved pending tool '{p_tool}'.",
-                {"arguments": p_args, "approved": True},
-            )
-            p_res = await self.tool_registry.invoke(p_tool, p_args, ctx)
-            p_summary = (
-                f"{p_tool} succeeded ({p_res.duration_ms} ms) [approved]"
-                if p_res.status == "ok"
-                else f"{p_tool} returned {p_res.status}: {p_res.error or ''}"
-            )
-            state.observations.append(
-                AgentObservation(
-                    step_index=state.current_iteration,
+            p_key = make_approval_key(p_tool, p_args)
+            if p_key in state.completed_approval_keys:
+                # Idempotency barrier: never execute the same approved call twice
+                self._audit(
+                    state,
+                    "observe",
+                    rationale="Skipped duplicate execution of already-completed approved call.",
                     tool_name=p_tool,
-                    status=p_res.status,
-                    summary=p_summary,
-                    output=p_res.output,
-                    error=p_res.error,
-                    untrusted_content=p_res.untrusted_content,
-                    duration_ms=p_res.duration_ms,
+                    arguments=p_args,
+                    result_status="skipped_duplicate",
+                    summary=f"Approval key {p_key} was already executed.",
                 )
-            )
-            if p_res.output.get("path"):
-                state.evidence_refs.append(str(p_res.output["path"]))
-            self._audit(
-                state,
-                "observe",
-                rationale="Executed exact human-approved pending tool invocation.",
-                tool_name=p_tool,
-                arguments=p_args,
-                result_status=p_res.status,
-                summary=p_summary,
-            )
-            await self._emit(state, "observe", p_summary, {"status": p_res.status})
-            self.task_store.save(state)
+            else:
+                state.completed_approval_keys.append(p_key)
+                self.task_store.save(state)
+                await self._emit(
+                    state,
+                    "execute",
+                    f"Executing approved pending tool '{p_tool}'.",
+                    {"arguments": p_args, "approved": True},
+                )
+                p_res = await self.tool_registry.invoke(p_tool, p_args, ctx)
+                p_summary = (
+                    f"{p_tool} succeeded ({p_res.duration_ms} ms) [approved]"
+                    if p_res.status == "ok"
+                    else f"{p_tool} returned {p_res.status}: {p_res.error or ''}"
+                )
+                state.observations.append(
+                    AgentObservation(
+                        step_index=state.current_iteration,
+                        tool_name=p_tool,
+                        status=p_res.status,
+                        summary=p_summary,
+                        output=p_res.output,
+                        error=p_res.error,
+                        untrusted_content=p_res.untrusted_content,
+                        duration_ms=p_res.duration_ms,
+                    )
+                )
+                if p_res.output.get("path"):
+                    state.evidence_refs.append(str(p_res.output["path"]))
+                self._audit(
+                    state,
+                    "observe",
+                    rationale="Executed exact human-approved pending tool invocation.",
+                    tool_name=p_tool,
+                    arguments=p_args,
+                    result_status=p_res.status,
+                    summary=p_summary,
+                )
+                await self._emit(state, "observe", p_summary, {"status": p_res.status})
+                self.task_store.save(state)
 
         while state.current_iteration < state.max_iterations:
             if state.task_id in self._cancelled_tasks:

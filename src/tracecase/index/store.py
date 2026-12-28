@@ -43,16 +43,19 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
             )
             """
         )
-        # Idempotent migration for existing corpus databases
+        # Idempotent migration for existing corpus databases:
+        # quarantine pre-existing rows without verified provenance as 'legacy_unverified'
         existing_cols = {row[1] for row in con.execute("PRAGMA table_info(testcases)").fetchall()}
         if "project_id" not in existing_cols:
             con.execute(
-                "ALTER TABLE testcases ADD COLUMN project_id TEXT NOT NULL DEFAULT 'default_project'"
+                "ALTER TABLE testcases ADD COLUMN project_id TEXT NOT NULL DEFAULT 'legacy_unverified'"
             )
+            con.execute("UPDATE testcases SET project_id = 'legacy_unverified'")
         if "environment" not in existing_cols:
             con.execute(
-                "ALTER TABLE testcases ADD COLUMN environment TEXT NOT NULL DEFAULT 'default'"
+                "ALTER TABLE testcases ADD COLUMN environment TEXT NOT NULL DEFAULT 'legacy_unverified'"
             )
+            con.execute("UPDATE testcases SET environment = 'legacy_unverified'")
         con.execute(
             """
             CREATE VIRTUAL TABLE IF NOT EXISTS steps_fts USING fts5(

@@ -58,6 +58,15 @@ export default function AgentTesting() {
   const [runModeFilter, setRunModeFilter] = useState('all'); // 'all' | 'live' | 'simulated'
   const [evalError, setEvalError] = useState(null);
 
+  // Autonomous Orchestrator Tasks state
+  const [agentTasks, setAgentTasks] = useState([]);
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [taskObjective, setTaskObjective] = useState('');
+  const [taskProjectId, setTaskProjectId] = useState('default_project');
+  const [taskEnv, setTaskEnv] = useState('default');
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [taskError, setTaskError] = useState(null);
+
   // New Case Modal state
   const [showCaseModal, setShowCaseModal] = useState(false);
   const [newCaseData, setNewCaseData] = useState({
@@ -73,7 +82,76 @@ export default function AgentTesting() {
   useEffect(() => {
     loadSuites();
     loadRuns();
+    loadAgentTasks();
   }, []);
+
+  const loadAgentTasks = async () => {
+    try {
+      const list = await api.listOrchestratorTasks();
+      setAgentTasks(list);
+      if (list.length > 0 && !selectedTask) {
+        setSelectedTask(list[0]);
+      } else if (selectedTask) {
+        const refreshed = list.find((t) => t.task_id === selectedTask.task_id);
+        if (refreshed) setSelectedTask(refreshed);
+      }
+    } catch (err) {
+      console.error('Failed to load autonomous agent tasks:', err);
+    }
+  };
+
+  const handleCreateTask = async (e) => {
+    e.preventDefault();
+    if (!taskObjective.trim()) return;
+    try {
+      setTaskBusy(true);
+      setTaskError(null);
+      const created = await api.createOrchestratorTask({
+        objective: taskObjective.trim(),
+        project_id: taskProjectId || 'default_project',
+        environment: taskEnv || 'default',
+        async_run: true,
+      });
+      setTaskObjective('');
+      setSelectedTask(created);
+      await loadAgentTasks();
+    } catch (err) {
+      setTaskError(err.message || 'Failed to launch autonomous QA task.');
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleApproveTask = async (taskId, approved) => {
+    try {
+      setTaskBusy(true);
+      setTaskError(null);
+      const updated = await api.approveOrchestratorTask(taskId, {
+        approved,
+        reason: approved ? 'Approved via Studio' : 'Denied via Studio',
+      });
+      setSelectedTask(updated);
+      await loadAgentTasks();
+    } catch (err) {
+      setTaskError(err.message || 'Approval action failed.');
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleCancelTask = async (taskId) => {
+    try {
+      setTaskBusy(true);
+      setTaskError(null);
+      const updated = await api.cancelOrchestratorTask(taskId);
+      setSelectedTask(updated);
+      await loadAgentTasks();
+    } catch (err) {
+      setTaskError(err.message || 'Cancel action failed.');
+    } finally {
+      setTaskBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (selectedSuite) {
@@ -374,6 +452,20 @@ export default function AgentTesting() {
           >
             <Terminal className="w-3.5 h-3.5" />
             <span>Interactive Playground</span>
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab('tasks');
+              loadAgentTasks();
+            }}
+            className={`pb-1.5 border-b-2 transition-colors flex items-center gap-2 shrink-0 ${
+              activeTab === 'tasks'
+                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>Autonomous Tasks ({agentTasks.length})</span>
           </button>
         </div>
       </div>
@@ -967,6 +1059,206 @@ export default function AgentTesting() {
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-400 text-xs text-center p-8">
                   <Terminal className="w-8 h-8 text-slate-300 dark:text-slate-700 mb-2" />
                   <span>Execute a prompt on the left to see live judge verdicts and token latencies.</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: Autonomous Agent Tasks */}
+        {activeTab === 'tasks' && (
+          <div className="h-full flex flex-col lg:flex-row gap-4 p-4 sm:p-6 overflow-hidden">
+            <div className="lg:w-96 flex flex-col gap-3 shrink-0 overflow-hidden">
+              <form
+                onSubmit={handleCreateTask}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Launch Autonomous QA Task
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={loadAgentTasks}
+                    className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Refresh
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={taskObjective}
+                  onChange={(e) => setTaskObjective(e.target.value)}
+                  placeholder="Describe QA objective (e.g. Inspect checkout flow and verify order API)"
+                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 resize-none"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={taskProjectId}
+                    onChange={(e) => setTaskProjectId(e.target.value)}
+                    placeholder="project_id"
+                    className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                  />
+                  <input
+                    type="text"
+                    value={taskEnv}
+                    onChange={(e) => setTaskEnv(e.target.value)}
+                    placeholder="environment"
+                    className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                  />
+                </div>
+                {taskError && (
+                  <div className="text-[11px] text-rose-600 dark:text-rose-400">{taskError}</div>
+                )}
+                <button
+                  type="submit"
+                  disabled={taskBusy}
+                  className="w-full py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+                >
+                  {taskBusy ? 'Launching...' : 'Start Task'}
+                </button>
+              </form>
+
+              <div className="flex-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                {agentTasks.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    No autonomous tasks yet.
+                  </div>
+                ) : (
+                  agentTasks.map((t) => (
+                    <button
+                      key={t.task_id}
+                      onClick={() => setSelectedTask(t)}
+                      className={`w-full text-left p-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors ${
+                        selectedTask?.task_id === t.task_id
+                          ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-l-2 border-indigo-600'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {t.objective}
+                        </span>
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                          {t.status}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-1 font-mono">
+                        {t.task_id} · {t.project_id} · iter {t.current_iteration}/{t.max_iterations}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 overflow-y-auto">
+              {!selectedTask ? (
+                <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                  Select an autonomous task to inspect its plan, approvals, observations, and audit trail.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {selectedTask.objective}
+                      </h3>
+                      <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                        {selectedTask.task_id} · status={selectedTask.status} · project={selectedTask.project_id}
+                      </div>
+                    </div>
+                    {!['completed', 'failed', 'cancelled'].includes(selectedTask.status) && (
+                      <button
+                        onClick={() => handleCancelTask(selectedTask.task_id)}
+                        disabled={taskBusy}
+                        className="px-3 py-1 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        Cancel Task
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedTask.pending_approval && (
+                    <div className="p-3.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 space-y-2">
+                      <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Approval Required: {selectedTask.pending_approval.tool_name}
+                      </div>
+                      <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                        {selectedTask.pending_approval.reason}
+                      </div>
+                      <pre className="text-[11px] p-2 rounded bg-white/70 dark:bg-slate-900/70 overflow-x-auto">
+                        {JSON.stringify(selectedTask.pending_approval.arguments, null, 2)}
+                      </pre>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => handleApproveTask(selectedTask.task_id, true)}
+                          disabled={taskBusy}
+                          className="px-3 py-1 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
+                        >
+                          Approve &amp; Execute
+                        </button>
+                        <button
+                          onClick={() => handleApproveTask(selectedTask.task_id, false)}
+                          disabled={taskBusy}
+                          className="px-3 py-1 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white"
+                        >
+                          Deny
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedTask.error && (
+                    <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                      {selectedTask.error}
+                    </div>
+                  )}
+
+                  {selectedTask.final_summary && (
+                    <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300">
+                      {selectedTask.final_summary}
+                    </div>
+                  )}
+
+                  <div>
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                      Plan ({selectedTask.plan?.length || 0})
+                    </h4>
+                    <div className="space-y-1.5">
+                      {(selectedTask.plan || []).map((s) => (
+                        <div
+                          key={s.id}
+                          className="p-2 rounded border border-slate-100 dark:border-slate-800 text-xs flex justify-between gap-2"
+                        >
+                          <span>{s.description}</span>
+                          <span className="text-[10px] font-mono text-slate-400">{s.suggested_tool || 'auto'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                      Observations ({selectedTask.observations?.length || 0})
+                    </h4>
+                    <div className="space-y-1.5">
+                      {(selectedTask.observations || []).map((o, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 rounded border border-slate-100 dark:border-slate-800 text-xs"
+                        >
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">
+                            {o.tool_name} — {o.status}
+                          </div>
+                          <div className="text-[11px] text-slate-500">{o.summary}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

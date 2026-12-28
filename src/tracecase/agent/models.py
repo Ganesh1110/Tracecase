@@ -114,6 +114,7 @@ class AgentTaskState(BaseModel):
     observations: list[AgentObservation] = Field(default_factory=list)
     audit_trail: list[AgentAuditEntry] = Field(default_factory=list)
     pending_approval: PendingApproval | None = None
+    completed_approval_keys: list[str] = Field(default_factory=list)
     evidence_refs: list[str] = Field(default_factory=list)
     final_summary: str = ""
     error: str | None = None

@@ -391,7 +391,27 @@ async def _validate_api_response(inp: BaseModel, _ctx: ToolExecutionContext) -> 
 
 
 # 13. Execute Approved Read-Only Database Assertion (SQLite built-in)
-_READ_ONLY_SQL_RE = re.compile(r"^\s*(SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
+_SENSITIVE_SQL_RE = re.compile(
+    r"\b(password|passwd|pwd|secret|token|api_?key|credential|ssn|credit_?card|card_?number|cvv|billing|auth_?token|session_?token|private_?key|password_?hash)\b",
+    re.IGNORECASE,
+)
+
+_DESTRUCTIVE_BROWSER_RE = re.compile(
+    r"\b(delete|remove|destroy|drop|reset|submit|pay|checkout|purchase|confirm|admin|role|password|secret)\b",
+    re.IGNORECASE,
+)
+
+
+def _browser_action_requires_approval(args: dict[str, Any]) -> bool:
+    action = str(args.get("action") or "").lower()
+    if action in ("wait", "navigate"):
+        return False
+    blob = f"{args.get('selector') or ''} {args.get('value') or ''}"
+    return bool(_DESTRUCTIVE_BROWSER_RE.search(blob))
+
+
+def _db_assertion_requires_approval(args: dict[str, Any]) -> bool:
+    return bool(_SENSITIVE_SQL_RE.search(str(args.get("sql") or "")))
 _FORBIDDEN_SQL_RE = re.compile(
     r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|PRAGMA|REPLACE|VACUUM)\b",
     re.IGNORECASE,
@@ -571,6 +591,7 @@ def create_default_tool_registry() -> QAToolRegistry:
             handler=_execute_browser_action,
             permission=ToolPermission.BROWSER_ACTION,
             untrusted_output=True,
+            requires_approval_when=_browser_action_requires_approval,
         ),
         QATool(
             name="run_existing_testcase",
@@ -634,6 +655,7 @@ def create_default_tool_registry() -> QAToolRegistry:
             handler=_execute_db_assertion,
             permission=ToolPermission.DATABASE_READ,
             untrusted_output=True,
+            requires_approval_when=_db_assertion_requires_approval,
         ),
         QATool(
             name="search_test_corpus",

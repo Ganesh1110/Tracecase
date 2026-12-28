@@ -40,7 +40,6 @@ from tracecase.index.store import index_testcase
 from tracecase.models import ElementInfo, Step, TestCase
 from tracecase.ui.db import get_connection, init_studio_db, save_agent_suite
 
-
 # ---------------------------------------------------------------------------
 # Priority 1: Local-Only enforcement across every inference entry point
 # ---------------------------------------------------------------------------
@@ -772,3 +771,146 @@ def test_telemetry_handles_missing_resource_module(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(telemetry, "resource", None)
     assert telemetry.get_memory_rss_mb() == 0.0
+
+
+def test_dns_rebinding_blocked_between_validation_and_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    from tracecase.ai import runtime
+
+    calls = {"n": 0}
+
+    def _rebinding_getaddrinfo(_host: str, _port: int, type: int = 0) -> list[Any]:
+        calls["n"] += 1
+        ip = "127.0.0.1" if calls["n"] == 1 else "8.8.8.8"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 11434))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _rebinding_getaddrinfo)
+    # First check passes
+    runtime.validate_endpoint_policy("http://rebind.local:11434", local_only=True)
+    # Second check (at connect/pin time) catches the rebind to 8.8.8.8
+    with pytest.raises(ProviderRuntimeError) as exc:
+        runtime._resolve_and_pin_ip("http://rebind.local:11434", provider="ollama")
+    assert exc.value.kind == "endpoint_blocked"
+
+
+@pytest.mark.asyncio
+async def test_sensitive_db_read_and_destructive_browser_action_require_approval() -> None:
+    from tracecase.agent.tools import create_default_tool_registry
+
+    registry = create_default_tool_registry()
+    ctx = ToolExecutionContext(run_id="r_risk_ops")
+
+    # Sensitive SQL query requires approval even though SELECT is read-only
+    db_res = await registry.invoke(
+        "execute_db_assertion",
+        {"db_path": "/tmp/any.db", "sql": "SELECT password, api_key FROM users LIMIT 1"},
+        ctx,
+    )
+    assert db_res.status == "approval_required"
+
+    # Destructive browser click requires approval
+    br_res = await registry.invoke(
+        "execute_browser_action",
+        {"action": "click", "selector": "#delete-account-btn"},
+        ctx,
+    )
+    assert br_res.status == "approval_required"
+
+
+@pytest.mark.asyncio
+async def test_approval_resume_is_idempotent_and_does_not_double_execute(tmp_path: Path) -> None:
+    from tracecase.agent.models import AgentTaskState, PendingApproval
+    from tracecase.agent.orchestrator import LocalQAAgentOrchestrator
+    from tracecase.agent.store import AgentTaskStore
+
+    calls = 0
+
+    class _In(BaseModel):
+        item: str
+
+    class _Out(BaseModel):
+        ok: bool
+
+    async def _handler(_inp: BaseModel, _ctx: ToolExecutionContext) -> BaseModel:
+        nonlocal calls
+        calls += 1
+        return _Out(ok=True)
+
+    registry = QAToolRegistry()
+    registry.register(
+        QATool(
+            name="create_item",
+            description="Creates an item",
+            input_schema=_In,
+            output_schema=_Out,
+            handler=_handler,
+            permission=ToolPermission.SENSITIVE,
+        )
+    )
+
+    class _DoneProvider:
+        name = "mock"
+        model = "mock"
+
+        async def chat(self, messages: list[Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
+            return {"action_type": "complete", "rationale": "done", "summary": "done"}
+
+    store = AgentTaskStore(base_dir=tmp_path / "tasks_idem")
+    args = {"item": "order-1"}
+    key = make_approval_key("create_item", args)
+    state = AgentTaskState(
+        task_id="t_idem",
+        objective="Create once",
+        status="awaiting_approval",
+        pending_approval=PendingApproval(
+            tool_name="create_item",
+            arguments=args,
+            reason="needs approval",
+            approved=True,
+        ),
+        completed_approval_keys=[key],
+    )
+    orch = LocalQAAgentOrchestrator(provider=_DoneProvider(), tool_registry=registry, task_store=store)
+    ctx = ToolExecutionContext(
+        run_id="t_idem",
+        allowed_permissions={ToolPermission.SENSITIVE},
+        require_approval_for={ToolPermission.SENSITIVE},
+        approved_call_keys={key},
+    )
+    res = await orch.run("Create once", context=ctx, resume_state=state)
+    assert res.status == "completed"
+    # Must NOT execute again because key is already in completed_approval_keys
+    assert calls == 0
+
+
+def test_legacy_corpus_migration_quarantines_unknown_provenance(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_corpus.db"
+    con = sqlite3.connect(db_path)
+    with con:
+        con.execute(
+            """
+            CREATE TABLE testcases (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                start_url TEXT NOT NULL,
+                browser TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                total_steps INTEGER NOT NULL,
+                total_duration REAL NOT NULL,
+                file_path TEXT NOT NULL,
+                indexed_at TEXT NOT NULL
+            )
+            """
+        )
+        con.execute(
+            "INSERT INTO testcases VALUES ('old_tc', 'Old Test', 'http://localhost', 'chromium', '2026-01-01', 1, 1.0, '/old.json', '2026-01-01')"
+        )
+    con.close()
+
+    from tracecase.index.store import init_db
+
+    migrated = init_db(db_path)
+    row = migrated.execute("SELECT project_id, environment FROM testcases WHERE id = 'old_tc'").fetchone()
+    migrated.close()
+    assert row == ("legacy_unverified", "legacy_unverified")
