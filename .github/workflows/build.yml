@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_call:
   workflow_dispatch:
     inputs:
       version:
@@ -51,9 +52,6 @@ jobs:
             artifact_name: tracecase-linux-amd64
             asset_name: tracecase-linux-amd64
           - os: macos-latest
-            artifact_name: tracecase-macos-amd64
-            asset_name: tracecase-macos-amd64
-          - os: macos-14
             artifact_name: tracecase-macos-arm64
             asset_name: tracecase-macos-arm64
           - os: windows-latest
@@ -98,7 +96,7 @@ jobs:
     needs: [build-wheel, build-binary]
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v4
         with:
           path: artifacts
 
