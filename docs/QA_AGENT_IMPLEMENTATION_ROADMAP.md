@@ -60,7 +60,46 @@ Only one phase is implemented and verified per execution.
 ---
 
 ## PHASE 2 — Build a Reliable Local Model Runtime
-- **Status:** Not Started
+
+- **Status:** Verified (mock Ollama & OpenAI-compatible HTTP servers verified; live local runtime smoke check recommended when Ollama/vLLM/LM Studio/llama.cpp is running)
+- **Objectives:**
+  - Create a unified local-only provider registry and runtime abstraction (`ollama`, `llamacpp`, `vllm`, `lmstudio`, local OpenAI-compatible, `null`).
+  - Enforce Local-Only security mode blocking public cloud AI endpoints by default while allowing loopback, private LAN IPs, and explicitly allowlisted private hosts.
+  - Add model discovery, health checks, connection diagnostics, streaming inference, JSON Schema validation, structured tool calls, configurable generation parameters, bounded retries, and error classification.
+  - Remove hardcoded external model endpoint defaults from Studio Settings and backend DB defaults.
+- **Implemented Changes:**
+  - Added `src/tracecase/ai/runtime.py` (`LOCAL_PROVIDER_REGISTRY`, `is_local_or_private_host`, `validate_endpoint_policy`, `ProviderRuntimeError`, `ModelCapabilities`, `ModelInfo`, `GenerationConfig`, `RuntimeHealthStatus`, `infer_model_capabilities`, `validate_json_schema`, `classify_http_error`, `discover_models`, `check_runtime_health`).
+  - Upgraded `src/tracecase/ai/provider.py` to default to local Ollama (`http://127.0.0.1:11434`, `llama3`), enforce Local-Only policy, and add `chat_raw`, `chat_stream`, `health_check`, `list_models`, `get_capabilities`, and `llamacpp` support while keeping legacy `chat()` backward-compatible.
+  - Updated default settings in `src/tracecase/ui/db.py` (`ai_provider="ollama"`, `ai_model="llama3"`, `ai_api_base="http://127.0.0.1:11434"`, `ai_local_only="true"`, `ai_context_length="4096"`, `ai_temperature="0.2"`).
+  - Updated `src/tracecase/ui/api.py` with `PUT /api/settings` Local-Only enforcement plus `GET /api/ai/runtime/providers`, `GET /api/ai/runtime/health`, and `GET /api/ai/runtime/models`.
+  - Updated `frontend/src/services/api.js` and `frontend/src/pages/Settings.jsx` (removed hardcoded `https://chatbot.infospica.in/v1` and `gemma-4-12b-it`, added Local-Only toggle, runtime dropdown, context length, temperature, live health check, and discovered model selector).
+  - Rebuilt frontend bundle in `src/tracecase/ui/static/`.
+- **Files Modified / Added:**
+  - `src/tracecase/ai/runtime.py` (new)
+  - `src/tracecase/ai/provider.py`
+  - `src/tracecase/ui/db.py`
+  - `src/tracecase/ui/api.py`
+  - `frontend/src/services/api.js`
+  - `frontend/src/pages/Settings.jsx`
+  - `src/tracecase/ui/static/index.html` and hashed bundle assets
+  - `tests/test_local_model_runtime.py` (new)
+  - `docs/QA_AGENT_IMPLEMENTATION_ROADMAP.md`
+- **Tests Added:**
+  - `test_local_only_endpoint_policy`
+  - `test_provider_registry_and_capabilities`
+  - `test_validate_json_schema`
+  - `test_ollama_discovery_health_chat_and_stream`
+  - `test_openai_compat_tool_calls_stream_and_error_classification`
+  - `test_runtime_api_endpoints_and_local_only_settings_guard`
+- **Tests Executed & Results:**
+  - `.venv/bin/ruff check src/tracecase/ai/runtime.py src/tracecase/ai/provider.py tests/test_local_model_runtime.py` → All checks passed (after `UP012` bytes literal fix)
+  - `.venv/bin/pytest tests/test_local_model_runtime.py tests/test_devices_and_agents.py -v` → 14/14 passed (4.03s)
+  - `cd frontend && npm run build` → Built in 1.48s
+- **Known Limitations:**
+  - Verified against local mock HTTP servers; live verification against an actual running Ollama / vLLM / LM Studio / llama.cpp process is still recommended.
+  - Capability detection is conservative/heuristic-based until runtime metadata endpoints expose explicit flags.
+- **Remaining Work:**
+  - Live runtime smoke check when a local model server is running.
 
 ## PHASE 3 — Build the QA Tool Registry
 - **Status:** Not Started

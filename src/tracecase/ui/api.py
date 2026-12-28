@@ -379,6 +379,9 @@ class SettingsUpdateRequest(BaseModel):
     ai_model: str | None = None
     ai_api_base: str | None = None
     ai_api_key: str | None = None
+    ai_local_only: str | None = None
+    ai_context_length: str | None = None
+    ai_temperature: str | None = None
     default_browser: str | None = None
     viewport_width: str | None = None
     viewport_height: str | None = None
@@ -2003,6 +2006,82 @@ async def storage_clean(clean_diffs: bool = True, clean_old_runs: bool = False) 
     }
 
 
+@router.get("/ai/runtime/providers")
+async def get_ai_runtime_providers() -> list[dict[str, Any]]:
+    """List supported local/self-hosted model runtimes and their defaults."""
+    from tracecase.ai.runtime import list_provider_specs
+
+    return [spec.model_dump(mode="json") for spec in list_provider_specs()]
+
+
+@router.get("/ai/runtime/health")
+async def get_ai_runtime_health(
+    provider: str | None = Query(None),
+    base_url: str | None = Query(None),
+    model: str | None = Query(None),
+    local_only: bool | None = Query(None),
+) -> dict[str, Any]:
+    """Check connectivity, endpoint policy, latency, and models for the configured local runtime."""
+    from tracecase.ai.runtime import check_runtime_health
+
+    current = get_settings()
+    eff_provider = provider or current.get("ai_provider", "ollama")
+    eff_base = base_url if base_url is not None else current.get("ai_api_base", "http://127.0.0.1:11434")
+    eff_model = model if model is not None else current.get("ai_model", "llama3")
+    eff_local_only = (
+        local_only
+        if local_only is not None
+        else current.get("ai_local_only", "true").lower() != "false"
+    )
+    status_obj = check_runtime_health(
+        eff_provider,
+        eff_base,
+        model=eff_model,
+        api_key=current.get("ai_api_key"),
+        local_only=eff_local_only,
+    )
+    return status_obj.model_dump(mode="json")
+
+
+@router.get("/ai/runtime/models")
+async def get_ai_runtime_models(
+    provider: str | None = Query(None),
+    base_url: str | None = Query(None),
+    local_only: bool | None = Query(None),
+) -> dict[str, Any]:
+    """Discover available models and their capability profiles from the local runtime."""
+    from tracecase.ai.runtime import ProviderRuntimeError, discover_models
+
+    current = get_settings()
+    eff_provider = provider or current.get("ai_provider", "ollama")
+    eff_base = base_url if base_url is not None else current.get("ai_api_base", "http://127.0.0.1:11434")
+    eff_local_only = (
+        local_only
+        if local_only is not None
+        else current.get("ai_local_only", "true").lower() != "false"
+    )
+    try:
+        models = discover_models(
+            eff_provider,
+            eff_base,
+            api_key=current.get("ai_api_key"),
+            local_only=eff_local_only,
+        )
+        return {
+            "provider": eff_provider,
+            "base_url": eff_base,
+            "local_only": eff_local_only,
+            "models": [m.model_dump(mode="json") for m in models],
+        }
+    except ProviderRuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST
+            if exc.kind == "endpoint_blocked"
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error_kind": exc.kind, "message": str(exc)},
+        ) from exc
+
+
 @router.get("/settings")
 async def get_app_settings() -> dict[str, str]:
     return get_settings()
@@ -2010,7 +2089,23 @@ async def get_app_settings() -> dict[str, str]:
 
 @router.put("/settings")
 async def update_app_settings(req: SettingsUpdateRequest) -> dict[str, str]:
-    return update_settings(req.get_dict())
+    from tracecase.ai.runtime import ProviderRuntimeError, validate_endpoint_policy
+
+    updates = req.get_dict()
+    current = get_settings()
+    merged = {**current, **updates}
+    eff_provider = (merged.get("ai_provider") or "ollama").lower().strip()
+    eff_local_only = (merged.get("ai_local_only") or "true").lower() != "false"
+    eff_base = merged.get("ai_api_base") or ""
+    if eff_provider != "null" and eff_local_only and ("ai_api_base" in updates or "ai_local_only" in updates or "ai_provider" in updates):
+        try:
+            validate_endpoint_policy(eff_base, local_only=True, provider=eff_provider)
+        except ProviderRuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+    return update_settings(updates)
 
 
 # ---------------------------------------------------------------------------

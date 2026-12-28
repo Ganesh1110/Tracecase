@@ -349,6 +349,19 @@ export const api = {
   getSettings: () => request('/settings'),
   updateSettings: (settings) =>
     request('/settings', { method: 'PUT', body: JSON.stringify({ settings }) }),
+  getAIRuntimeProviders: () => request('/ai/runtime/providers'),
+  getAIRuntimeHealth: (params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    ).toString();
+    return request(`/ai/runtime/health${qs ? `?${qs}` : ''}`);
+  },
+  getAIRuntimeModels: (params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    ).toString();
+    return request(`/ai/runtime/models${qs ? `?${qs}` : ''}`);
+  },
 
   // CI Quality Gate & Regression Drift Dashboard (Phase 8.4)
   getCIRuns: (params = {}) => {
