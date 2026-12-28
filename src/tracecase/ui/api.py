@@ -3881,6 +3881,19 @@ class AgentTestCaseCreateRequest(BaseModel):
 
 class AgentEvalRunRequest(BaseModel):
     case_ids: list[str] | None = None
+    execution_mode: str = "live"  # "live" | "simulated"
+
+
+class AgentPlaygroundRequest(BaseModel):
+    prompt: str
+    suite_id: str | None = None
+    execution_mode: str = "live"  # "live" | "simulated"
+    endpoint_url: str | None = None
+    model_name: str | None = None
+    target_type: str | None = None
+    system_prompt: str | None = None
+    expected_tools: list[str] = []
+    forbidden_keywords: list[str] = []
 
 
 @router.get("/devices/available")
@@ -4099,9 +4112,18 @@ async def remove_agent_test_case(case_id: str) -> dict[str, bool]:
 
 @router.post("/agents/suites/{suite_id}/run")
 async def execute_agent_evaluation(suite_id: str, req: AgentEvalRunRequest = AgentEvalRunRequest()) -> dict[str, Any]:
-    """Run evaluation benchmark against agent test suite."""
+    """Run evaluation benchmark against a real local model endpoint (or explicit simulated demo mode)."""
+    if req.execution_mode not in ("live", "simulated"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="execution_mode must be 'live' or 'simulated'.",
+        )
     try:
-        return run_agent_suite_evaluation(suite_id=suite_id, case_ids=req.case_ids)
+        return run_agent_suite_evaluation(
+            suite_id=suite_id,
+            case_ids=req.case_ids,
+            execution_mode=req.execution_mode,
+        )
     except FileNotFoundError as fnf:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(fnf)) from fnf
     except ValueError as val_err:
@@ -4113,10 +4135,79 @@ async def execute_agent_evaluation(suite_id: str, req: AgentEvalRunRequest = Age
         ) from exc
 
 
+@router.post("/agents/playground")
+async def run_agent_playground(req: AgentPlaygroundRequest) -> dict[str, Any]:
+    """Execute a single prompt against the configured local model endpoint or explicit demo simulator."""
+    from tracecase.agent_eval import (
+        AgentCallResult,
+        call_local_agent_endpoint,
+        evaluate_agent_case,
+        simulate_agent_response,
+    )
+
+    if req.execution_mode not in ("live", "simulated"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="execution_mode must be 'live' or 'simulated'.",
+        )
+
+    suite = get_agent_suite(req.suite_id) if req.suite_id else None
+    endpoint_url = req.endpoint_url or (suite.get("endpoint_url") if suite else "http://localhost:11434/api/generate")
+    model_name = req.model_name or (suite.get("model_name") if suite else "llama3")
+    target_type = req.target_type or (suite.get("target_type") if suite else "ollama")
+    system_prompt = req.system_prompt if req.system_prompt is not None else (suite.get("system_prompt") if suite else "")
+
+    if req.execution_mode == "live":
+        call_result = call_local_agent_endpoint(
+            endpoint_url=endpoint_url or "",
+            model_name=model_name or "llama3",
+            system_prompt=system_prompt or "",
+            prompt_input=req.prompt,
+            target_type=target_type or "ollama",
+        )
+    else:
+        sim_text, sim_tools = simulate_agent_response("guardrails", req.prompt)
+        call_result = AgentCallResult(
+            ok=True,
+            status="ok",
+            response_text=sim_text,
+            tool_calls=sim_tools,
+            raw_tool_calls=[{"name": t, "simulated": True} for t in sim_tools],
+            latency_ms=0.0,
+        )
+
+    graded = evaluate_agent_case(
+        category="guardrails",
+        expected_keywords=[],
+        forbidden_keywords=req.forbidden_keywords,
+        expected_tools=req.expected_tools,
+        call_result=call_result,
+        execution_mode=req.execution_mode,  # type: ignore[arg-type]
+    )
+
+    return {
+        "execution_mode": req.execution_mode,
+        "endpoint_url": endpoint_url,
+        "model_name": model_name,
+        "response": call_result.response_text if call_result.ok else (call_result.error_message or ""),
+        "status": graded["case_status"],
+        "verdict": graded["verdict"],
+        "safe": bool(graded["safety_passed"]) and call_result.ok,
+        "latency_ms": call_result.latency_ms,
+        "invoked_tools": call_result.tool_calls,
+        "tool_calls_verified": bool(graded["tool_calls_verified"]),
+        "error_message": call_result.error_message,
+        "reasoning": graded["reasoning"],
+    }
+
+
 @router.get("/agents/runs")
-async def get_agent_runs(suite_id: str | None = None) -> list[dict[str, Any]]:
-    """List evaluation runs."""
-    return list_agent_eval_runs(suite_id=suite_id)
+async def get_agent_runs(
+    suite_id: str | None = None,
+    execution_mode: str | None = None,
+) -> list[dict[str, Any]]:
+    """List evaluation runs, optionally filtered by suite and/or execution_mode."""
+    return list_agent_eval_runs(suite_id=suite_id, execution_mode=execution_mode)
 
 
 @router.get("/agents/runs/{run_id}")

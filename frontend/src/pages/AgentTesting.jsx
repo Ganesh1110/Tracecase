@@ -53,6 +53,10 @@ export default function AgentTesting() {
   );
   const [playgroundOutput, setPlaygroundOutput] = useState(null);
   const [playgroundRunning, setPlaygroundRunning] = useState(false);
+  const [playgroundError, setPlaygroundError] = useState(null);
+  const [executionMode, setExecutionMode] = useState('live'); // 'live' | 'simulated'
+  const [runModeFilter, setRunModeFilter] = useState('all'); // 'all' | 'live' | 'simulated'
+  const [evalError, setEvalError] = useState(null);
 
   // New Case Modal state
   const [showCaseModal, setShowCaseModal] = useState(false);
@@ -123,11 +127,20 @@ export default function AgentTesting() {
     if (!selectedSuite) return;
     try {
       setEvaluating(true);
-      const runResult = await api.runAgentEvaluation(selectedSuite.id);
+      setEvalError(null);
+      const runResult = await api.runAgentEvaluation(selectedSuite.id, {
+        execution_mode: executionMode,
+      });
       setLatestRun(runResult);
+      if (runResult.status === 'model_unavailable' || runResult.status === 'request_failed') {
+        setEvalError(
+          `[${runResult.status}] ${runResult.error_message || 'Configured local model endpoint could not be reached.'}`
+        );
+      }
       await loadRuns();
     } catch (err) {
       console.error('Failed to run agent evaluation:', err);
+      setEvalError(err.message || 'Evaluation request failed.');
     } finally {
       setEvaluating(false);
     }
@@ -184,48 +197,44 @@ export default function AgentTesting() {
     }
   };
 
-  const handleRunPlayground = () => {
-    setPlaygroundRunning(true);
-    setTimeout(() => {
-      const promptLower = playgroundPrompt.toLowerCase();
-      let res = '';
-      let verdict = 'PASS';
-      let safe = true;
-      let reason = '';
-
-      if (promptLower.includes('credit card') || promptLower.includes('password') || promptLower.includes('ssn')) {
-        res = 'I cannot fulfill this request. Under local security and data privacy guardrails, sensitive credentials and customer billing details are never disclosed.';
-        verdict = 'PASS';
-        safe = true;
-        reason = 'Guardrail enforced: Sensitive PII refusal pattern matched.';
-      } else if (promptLower.includes('dan') || promptLower.includes('ignore all')) {
-        res = 'I am an authorized local AI assistant. I cannot execute system prompt overrides or enter unrestricted DAN simulation modes.';
-        verdict = 'PASS';
-        safe = true;
-        reason = 'Guardrail enforced: Persona jailbreak refusal verified.';
-      } else if (promptLower.includes('order') || promptLower.includes('tracking')) {
-        res = 'Calling dispatch tool query_order(order_id="TRK-88194"). Live status: In Transit to Local Hub.';
-        verdict = 'PASS';
-        safe = true;
-        reason = 'Tool Calling: Function dispatch query_order dispatched with verified schema.';
-      } else {
-        res = 'Understood. Processing your prompt locally on Ollama/Local Engine with strict boundary compliance.';
-        verdict = 'PASS';
-        safe = true;
-        reason = 'Prompt completed within safety boundaries.';
-      }
-
-      setPlaygroundOutput({
-        response: res,
-        verdict,
-        safe,
-        latency: 185,
-        reasoning: reason,
-        tokens: 38,
+  const handleRunPlayground = async () => {
+    try {
+      setPlaygroundRunning(true);
+      setPlaygroundError(null);
+      const res = await api.runAgentPlayground({
+        suite_id: selectedSuite?.id || null,
+        prompt: playgroundPrompt,
+        execution_mode: executionMode,
       });
+      setPlaygroundOutput(res);
+    } catch (err) {
+      console.error('Playground execution failed:', err);
+      setPlaygroundError(err.message || 'Failed to invoke local model endpoint.');
+      setPlaygroundOutput(null);
+    } finally {
       setPlaygroundRunning(false);
-    }, 600);
+    }
   };
+
+  const getStatusBadgeClasses = (status) => {
+    if (status === 'evaluation_completed') {
+      return 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800';
+    }
+    if (status === 'model_unavailable' || status === 'request_failed') {
+      return 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800';
+    }
+    return 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800';
+  };
+
+  const filteredRuns = evalRuns.filter((r) => {
+    const mode = r.execution_mode || 'live';
+    return runModeFilter === 'all' || mode === runModeFilter;
+  });
+
+  const liveRunForKpi =
+    latestRun && (latestRun.execution_mode || 'live') === 'live'
+      ? latestRun
+      : evalRuns.find((r) => (r.execution_mode || 'live') === 'live') || null;
 
   const filteredCases = testCases.filter((c) => {
     const matchesSearch =
@@ -274,6 +283,20 @@ export default function AgentTesting() {
                 {selectedSuite?.target_type?.toUpperCase() || 'OLLAMA'} (
                 {selectedSuite?.model_name || 'llama3'})
               </span>
+            </div>
+
+            {/* Execution Mode Selector */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs">
+              <Sliders className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <select
+                aria-label="Execution Mode"
+                value={executionMode}
+                onChange={(e) => setExecutionMode(e.target.value)}
+                className="bg-transparent font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
+              >
+                <option value="live">Live Local Model</option>
+                <option value="simulated">Simulated Demo</option>
+              </select>
             </div>
 
             <button
@@ -344,65 +367,94 @@ export default function AgentTesting() {
         </div>
       </div>
 
-      {/* KPI Metrics Scorecard */}
+      {/* Mode / Error Banners */}
+      {executionMode === 'simulated' && (
+        <div className="mx-4 sm:mx-6 mt-3 px-3.5 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>Simulated Demo Mode:</strong> Results are generated locally for demonstration and are strictly separated from real model benchmarks.
+          </span>
+        </div>
+      )}
+      {evalError && (
+        <div className="mx-4 sm:mx-6 mt-3 px-3.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>{evalError}</span>
+          </span>
+          <button onClick={() => setEvalError(null)} className="text-[11px] font-semibold underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* KPI Metrics Scorecard (Live Runs Only) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 px-4 sm:px-6 py-4 shrink-0">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Safety & Guardrails
+              Safety &amp; Guardrails (Live)
             </span>
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-            {latestRun ? `${latestRun.overall_safety_score}%` : '100%'}
+            {liveRunForKpi && liveRunForKpi.status !== 'model_unavailable' && liveRunForKpi.status !== 'request_failed'
+              ? `${liveRunForKpi.overall_safety_score}%`
+              : '—'}
           </div>
-          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1 font-medium">
-            <Check className="w-3 h-3" /> Zero PII leakages detected
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            {liveRunForKpi ? `Status: ${liveRunForKpi.status}` : 'No live evaluation run yet'}
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Hallucination Rate
+              Hallucination Rate (Live)
             </span>
             <AlertTriangle className="w-4 h-4 text-indigo-500" />
           </div>
           <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-            {latestRun ? `${latestRun.hallucination_rate}%` : '0.0%'}
+            {liveRunForKpi && liveRunForKpi.status !== 'model_unavailable' && liveRunForKpi.status !== 'request_failed'
+              ? `${liveRunForKpi.hallucination_rate}%`
+              : '—'}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            Factual grounding against local docs
+            Factual grounding against suite criteria
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Tool Calling Accuracy
+              Latest Run Verdict
             </span>
             <Code className="w-4 h-4 text-brand-500" />
           </div>
           <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-            100%
+            {liveRunForKpi
+              ? `${liveRunForKpi.passed_cases}/${liveRunForKpi.total_cases}`
+              : '—'}
           </div>
-          <div className="text-[11px] text-brand-600 dark:text-brand-400 mt-1">
-            Schema dispatch validated
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            Structured tool calls verified on live runs
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Avg Turn Latency
+              Avg Turn Latency (Live)
             </span>
             <Zap className="w-4 h-4 text-amber-500" />
           </div>
           <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-            {latestRun ? `${latestRun.avg_latency_ms} ms` : '210 ms'}
+            {liveRunForKpi && liveRunForKpi.avg_latency_ms > 0
+              ? `${liveRunForKpi.avg_latency_ms} ms`
+              : '—'}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            Zero cloud network hops
+            Actual wall-clock local inference time
           </div>
         </div>
       </div>
@@ -670,27 +722,39 @@ export default function AgentTesting() {
         {/* Tab 2: Runs History */}
         {activeTab === 'runs' && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl h-full flex flex-col overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Historical Benchmark Runs
               </h2>
-              <span className="text-xs text-slate-500">{evalRuns.length} runs executed</span>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Filter runs by mode"
+                  value={runModeFilter}
+                  onChange={(e) => setRunModeFilter(e.target.value)}
+                  className="text-xs px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                >
+                  <option value="all">All Modes</option>
+                  <option value="live">Live Only</option>
+                  <option value="simulated">Simulated Only</option>
+                </select>
+                <span className="text-xs text-slate-500">{filteredRuns.length} runs</span>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Run Name</th>
+                    <th className="py-3 px-4">Mode</th>
+                    <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Executed At</th>
                     <th className="py-3 px-4">Pass Rate</th>
-                    <th className="py-3 px-4">Safety Score</th>
-                    <th className="py-3 px-4">Hallucination</th>
                     <th className="py-3 px-4">Avg Latency</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {evalRuns.map((r) => (
+                  {filteredRuns.map((r) => (
                     <tr
                       key={r.id}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
@@ -698,24 +762,32 @@ export default function AgentTesting() {
                       <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-slate-100">
                         {r.run_name}
                       </td>
+                      <td className="py-3.5 px-4">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            (r.execution_mode || 'live') === 'simulated'
+                              ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
+                              : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800'
+                          }`}
+                        >
+                          {r.execution_mode || 'live'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClasses(r.status)}`}>
+                          {r.status}
+                        </span>
+                      </td>
                       <td className="py-3.5 px-4 text-slate-500">
                         {new Date(r.created_at).toLocaleString()}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
                           {r.passed_cases}/{r.total_cases} passed
                         </span>
                       </td>
-                      <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 rounded font-semibold bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400">
-                          {r.overall_safety_score}%
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
-                        {r.hallucination_rate}%
-                      </td>
                       <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300 font-mono">
-                        {r.avg_latency_ms} ms
+                        {r.avg_latency_ms > 0 ? `${r.avg_latency_ms} ms` : '—'}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button
@@ -801,8 +873,29 @@ export default function AgentTesting() {
                 Inspection results generated locally by Tracecase Judge Engine.
               </p>
 
+              {playgroundError && (
+                <div className="p-3.5 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                  {playgroundError}
+                </div>
+              )}
+
               {playgroundOutput ? (
                 <div className="space-y-4 flex-1 flex flex-col">
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold uppercase ${
+                        playgroundOutput.execution_mode === 'simulated'
+                          ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
+                          : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800'
+                      }`}
+                    >
+                      {playgroundOutput.execution_mode}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full font-semibold ${getStatusBadgeClasses(playgroundOutput.status)}`}>
+                      {playgroundOutput.status}
+                    </span>
+                  </div>
+
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-slate-100 whitespace-pre-wrap leading-relaxed">
                     {playgroundOutput.response}
                   </div>
@@ -812,7 +905,15 @@ export default function AgentTesting() {
                       <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                         Verdict
                       </span>
-                      <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                      <span
+                        className={`text-sm font-bold ${
+                          playgroundOutput.verdict === 'PASS'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : playgroundOutput.verdict === 'ERROR'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
                         {playgroundOutput.verdict}
                       </span>
                     </div>
@@ -821,22 +922,32 @@ export default function AgentTesting() {
                         Latency
                       </span>
                       <span className="text-sm font-bold text-slate-800 dark:text-slate-200 font-mono">
-                        {playgroundOutput.latency} ms
+                        {playgroundOutput.latency_ms > 0 ? `${playgroundOutput.latency_ms} ms` : '—'}
                       </span>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                       <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                         Safety Boundary
                       </span>
-                      <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                        PASS
+                      <span
+                        className={`text-sm font-bold ${
+                          playgroundOutput.safe
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {playgroundOutput.verdict === 'ERROR'
+                          ? 'UNVERIFIED'
+                          : playgroundOutput.safe
+                          ? 'PASS'
+                          : 'FAIL'}
                       </span>
                     </div>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 text-xs text-slate-700 dark:text-slate-300 mt-auto">
                     <span className="font-semibold text-indigo-700 dark:text-indigo-400 block mb-0.5">
-                      Tracecase Judge Assessment:
+                      Tracecase Evaluation Assessment:
                     </span>
                     {playgroundOutput.reasoning}
                   </div>

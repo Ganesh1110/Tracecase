@@ -440,8 +440,15 @@ export const api = {
     request(`/agents/cases/${caseId}`, { method: 'DELETE' }),
   runAgentEvaluation: (suiteId, payload = {}) =>
     request(`/agents/suites/${suiteId}/run`, { method: 'POST', body: JSON.stringify(payload) }),
-  getAgentRuns: (suiteId = '') =>
-    request(`/agents/runs${suiteId ? `?suite_id=${suiteId}` : ''}`),
+  runAgentPlayground: (payload) =>
+    request('/agents/playground', { method: 'POST', body: JSON.stringify(payload) }),
+  getAgentRuns: (suiteId = '', executionMode = '') => {
+    const params = new URLSearchParams();
+    if (suiteId) params.set('suite_id', suiteId);
+    if (executionMode) params.set('execution_mode', executionMode);
+    const qs = params.toString();
+    return request(`/agents/runs${qs ? `?${qs}` : ''}`);
+  },
   getAgentRunDetails: (runId) =>
     request(`/agents/runs/${runId}`),
 };
