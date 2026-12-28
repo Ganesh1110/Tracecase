@@ -38,6 +38,8 @@ def discover_desktop_browsers() -> list[dict[str, Any]]:
             ("Firefox", "/Applications/Firefox.app/Contents/MacOS/firefox", "firefox"),
             ("Safari", "/Applications/Safari.app/Contents/MacOS/Safari", "safari"),
             ("Arc", "/Applications/Arc.app/Contents/MacOS/Arc", "arc"),
+            ("Opera", "/Applications/Opera.app/Contents/MacOS/Opera", "opera"),
+            ("Yandex", "/Applications/Yandex.app/Contents/MacOS/Yandex", "yandex"),
             ("Chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium", "chromium"),
         ]
         for name, exe_path, engine in mac_targets:
@@ -63,6 +65,8 @@ def discover_desktop_browsers() -> list[dict[str, Any]]:
             ("firefox", "Firefox", "firefox"),
             ("microsoft-edge", "Microsoft Edge", "msedge"),
             ("brave-browser", "Brave Browser", "brave"),
+            ("opera", "Opera", "opera"),
+            ("yandex-browser", "Yandex", "yandex"),
         ]
         for bin_name, display_name, engine in linux_targets:
             found_path = shutil.which(bin_name)

@@ -1152,6 +1152,14 @@ async def delete_playwright_cloud_node(node_id: str) -> dict[str, bool]:
     return {"removed": True}
 
 
+@router.get("/engines/channels")
+async def get_extended_browser_channels() -> list[dict[str, Any]]:
+    """Return extended browser channel profiles (Opera, Yandex, Golden Gate, IE Mode)."""
+    from tracecase.engines.channels import list_extended_browser_channels
+
+    return [p.model_dump(mode="json") for p in list_extended_browser_channels()]
+
+
 @router.get("/engines/{engine_id}")
 async def get_engine_profile_endpoint(engine_id: str) -> dict[str, Any]:
     """Retrieve capability profile for a single engine."""
