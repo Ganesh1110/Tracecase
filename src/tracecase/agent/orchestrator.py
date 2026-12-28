@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 from tracecase.agent.models import (
     AgentAuditEntry,
@@ -327,8 +327,10 @@ class LocalQAAgentOrchestrator:
             p_tool = approved_pending.tool_name
             p_args = approved_pending.arguments
             p_key = make_approval_key(p_tool, p_args)
-            if p_key in state.completed_approval_keys:
-                # Idempotency barrier: never execute the same approved call twice
+            prior_state = state.approval_execution_states.get(p_key)
+
+            if prior_state in ("succeeded", "failed") or p_key in state.completed_approval_keys:
+                # Idempotency barrier: already reached a terminal execution outcome
                 self._audit(
                     state,
                     "observe",
@@ -336,18 +338,50 @@ class LocalQAAgentOrchestrator:
                     tool_name=p_tool,
                     arguments=p_args,
                     result_status="skipped_duplicate",
-                    summary=f"Approval key {p_key} was already executed.",
+                    summary=f"Approval key {p_key} already finished ({prior_state or 'completed'}).",
                 )
-            else:
-                state.completed_approval_keys.append(p_key)
+            elif prior_state == "executing":
+                # Previous process crashed mid-execution: fail explicitly for human reconciliation
+                # instead of silently skipping or blindly re-running a potentially non-idempotent call.
+                state.status = "failed"
+                state.error = (
+                    f"Interrupted execution detected for approved tool '{p_tool}' "
+                    f"(approval_key={p_key}). Verify target state before retrying."
+                )
+                self._audit(
+                    state,
+                    "failed",
+                    rationale="Crash recovery detected in-flight approved invocation.",
+                    tool_name=p_tool,
+                    arguments=p_args,
+                    result_status="interrupted_execution",
+                    summary=state.error,
+                )
+                await self._emit(state, "failed", state.error, {"approval_key": p_key})
                 self.task_store.save(state)
+                return state
+            else:
+                # Transition approved -> executing and persist BEFORE invoking the tool handler
+                state.approval_execution_states[p_key] = "executing"
+                self.task_store.save(state)
+                ctx.metadata["idempotency_key"] = p_key
+
                 await self._emit(
                     state,
                     "execute",
                     f"Executing approved pending tool '{p_tool}'.",
-                    {"arguments": p_args, "approved": True},
+                    {"arguments": p_args, "approved": True, "idempotency_key": p_key},
                 )
                 p_res = await self.tool_registry.invoke(p_tool, p_args, ctx)
+
+                # Transition executing -> succeeded/failed and record terminal key
+                terminal_state: Literal["succeeded", "failed"] = (
+                    "succeeded" if p_res.status == "ok" else "failed"
+                )
+                state.approval_execution_states[p_key] = terminal_state
+                if p_key not in state.completed_approval_keys:
+                    state.completed_approval_keys.append(p_key)
+
                 p_summary = (
                     f"{p_tool} succeeded ({p_res.duration_ms} ms) [approved]"
                     if p_res.status == "ok"

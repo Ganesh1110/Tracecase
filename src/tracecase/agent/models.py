@@ -115,6 +115,9 @@ class AgentTaskState(BaseModel):
     audit_trail: list[AgentAuditEntry] = Field(default_factory=list)
     pending_approval: PendingApproval | None = None
     completed_approval_keys: list[str] = Field(default_factory=list)
+    approval_execution_states: dict[
+        str, Literal["approved", "executing", "succeeded", "failed"]
+    ] = Field(default_factory=dict)
     evidence_refs: list[str] = Field(default_factory=list)
     final_summary: str = ""
     error: str | None = None

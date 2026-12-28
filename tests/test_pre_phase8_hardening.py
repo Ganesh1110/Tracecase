@@ -914,3 +914,74 @@ def test_legacy_corpus_migration_quarantines_unknown_provenance(tmp_path: Path) 
     row = migrated.execute("SELECT project_id, environment FROM testcases WHERE id = 'old_tc'").fetchone()
     migrated.close()
     assert row == ("legacy_unverified", "legacy_unverified")
+
+
+@pytest.mark.asyncio
+async def test_approval_crash_recovery_detects_interrupted_execution(tmp_path: Path) -> None:
+    from tracecase.agent.models import AgentTaskState, PendingApproval
+    from tracecase.agent.orchestrator import LocalQAAgentOrchestrator
+    from tracecase.agent.store import AgentTaskStore
+
+    calls = 0
+
+    class _In(BaseModel):
+        item: str
+
+    class _Out(BaseModel):
+        ok: bool
+
+    async def _handler(_inp: BaseModel, _ctx: ToolExecutionContext) -> BaseModel:
+        nonlocal calls
+        calls += 1
+        return _Out(ok=True)
+
+    registry = QAToolRegistry()
+    registry.register(
+        QATool(
+            name="mutate_item",
+            description="Mutates an item",
+            input_schema=_In,
+            output_schema=_Out,
+            handler=_handler,
+            permission=ToolPermission.SENSITIVE,
+        )
+    )
+
+    class _NeverCalledProvider:
+        name = "mock"
+        model = "mock"
+
+        async def chat(self, messages: list[Any], schema: dict[str, Any] | None = None) -> dict[str, Any]:
+            raise AssertionError("Model must not be called on interrupted execution recovery.")
+
+    store = AgentTaskStore(base_dir=tmp_path / "tasks_crash")
+    args = {"item": "order-42"}
+    key = make_approval_key("mutate_item", args)
+    # Simulate a crash that occurred while execution state was persisted as 'executing'
+    crashed_state = AgentTaskState(
+        task_id="t_crash",
+        objective="Mutate order",
+        status="awaiting_approval",
+        pending_approval=PendingApproval(
+            tool_name="mutate_item",
+            arguments=args,
+            reason="needs approval",
+            approved=True,
+        ),
+        approval_execution_states={key: "executing"},
+    )
+    orch = LocalQAAgentOrchestrator(
+        provider=_NeverCalledProvider(),
+        tool_registry=registry,
+        task_store=store,
+    )
+    ctx = ToolExecutionContext(
+        run_id="t_crash",
+        allowed_permissions={ToolPermission.SENSITIVE},
+        require_approval_for={ToolPermission.SENSITIVE},
+        approved_call_keys={key},
+    )
+    res = await orch.run("Mutate order", context=ctx, resume_state=crashed_state)
+    assert res.status == "failed"
+    assert calls == 0
+    assert any(a.result_status == "interrupted_execution" for a in res.audit_trail)
