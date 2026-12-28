@@ -171,7 +171,31 @@ Only one phase is implemented and verified per execution.
   - Phase 5 knowledge/evidence retrieval integration into planner context.
 
 ## PHASE 5 — Improve QA Knowledge and Evidence Retrieval
-- **Status:** Not Started
+
+- **Status:** Verified
+- **Objectives:**
+  - Unify local-first retrieval across existing SQLite FTS5/BM25 corpus, Studio execution history/known failures, observed DOM/route evidence catalogs, requirements, API definitions, DB assertions, healing decisions, and test data.
+  - Preserve provenance, support optional local embeddings, detect ambiguity, enforce project/environment isolation, and redact secrets before model injection.
+- **Implemented Changes:**
+  - Added `src/tracecase/agent/knowledge.py`:
+    - `KnowledgeSourceType`, `KnowledgeItem`, `KnowledgeBundle` (with `to_prompt_context()`).
+    - `redact_secrets()` (masks passwords, bearer tokens, API keys, AWS keys).
+    - `LocalQAKnowledgeRetriever` with project/environment scoping, `ingest_evidence_catalog()`, FTS5 corpus DB lookup, Studio `execution_runs` lookup, hybrid lexical + optional local embedding cosine scoring, and close-score ambiguity detection.
+- **Files Modified / Added:**
+  - `src/tracecase/agent/knowledge.py` (new)
+  - `tests/test_qa_knowledge_retriever.py` (new)
+  - `docs/QA_AGENT_IMPLEMENTATION_ROADMAP.md`
+- **Tests Added:**
+  - `test_secret_redaction_strips_credentials`
+  - `test_project_and_environment_isolation_with_provenance`
+  - `test_ambiguity_detection_and_optional_local_embeddings`
+- **Tests Executed & Results:**
+  - `.venv/bin/ruff check src/tracecase/agent/knowledge.py tests/test_qa_knowledge_retriever.py` → All checks passed
+  - `.venv/bin/pytest tests/test_qa_knowledge_retriever.py -v` → 3/3 passed (0.10s)
+- **Known Limitations:**
+  - Uses deterministic lexical/BM25 scoring by default; pluggable local embedding models (e.g., Ollama embeddings) can be passed via `embedding_fn`.
+- **Remaining Work:**
+  - Connect `LocalQAKnowledgeRetriever` into Phase 6 unified UI → API → DB journeys.
 
 ## PHASE 6 — Integrate the QA Execution Engines
 - **Status:** Not Started
