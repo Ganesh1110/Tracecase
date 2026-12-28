@@ -37,6 +37,7 @@ export function Settings() {
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [health, setHealth] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -51,7 +52,9 @@ export function Settings() {
           ai_temperature: loaded.ai_temperature ?? "0.2",
         }))
       )
-      .catch(console.error);
+      .catch((err) => {
+        setLoadError(err?.message || "Failed to load settings from backend.");
+      });
   }, []);
 
   const handleProviderChange = (nextProvider) => {
@@ -124,6 +127,13 @@ export function Settings() {
           Configure default test execution parameters, local AI runtimes, and workspace security.
         </p>
       </div>
+
+      {loadError && (
+        <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Browser & Execution */}

@@ -106,12 +106,14 @@ const navSections = [
 ];
 
 export function Sidebar() {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false
+  );
 
   return (
     <aside
       className={`relative flex flex-col h-screen transition-all duration-300 border-r bg-white dark:bg-surface-panelDark border-slate-200 dark:border-surface-borderDark ${
-        collapsed ? "w-18" : "w-64"
+        collapsed ? "w-16" : "w-64"
       } shrink-0 z-30 select-none`}
     >
       {/* Brand Header */}
@@ -133,7 +135,8 @@ export function Sidebar() {
         </NavLink>
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
           {collapsed ? (
@@ -160,7 +163,7 @@ export function Sidebar() {
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all group relative ${
+                    `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-all group relative ${
                       isActive
                         ? "bg-brand-50 dark:bg-brand-950/60 text-brand-600 dark:text-brand-300 font-semibold"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/60"
@@ -174,10 +177,10 @@ export function Sidebar() {
                     }`}
                   />
                   {!collapsed && (
-                    <span className="flex-1 truncate">{item.name}</span>
+                    <span className="flex-1 min-w-0 truncate">{item.name}</span>
                   )}
                   {!collapsed && item.badge && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-brand-100 dark:bg-brand-900/60 text-brand-600 dark:text-brand-300">
+                    <span className="px-1.5 py-0.5 text-[9px] font-semibold rounded bg-brand-100 dark:bg-brand-900/60 text-brand-600 dark:text-brand-300 shrink-0">
                       {item.badge}
                     </span>
                   )}

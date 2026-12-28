@@ -20,13 +20,15 @@ export function WebSocketProvider({ children }) {
 
     let socket;
     let reconnectTimer;
+    let unmounted = false;
 
     const connect = () => {
+      if (unmounted) return;
       socket = new WebSocket(wsUrl);
       socketRef.current = socket;
 
       socket.onopen = () => {
-        setConnected(true);
+        if (!unmounted) setConnected(true);
       };
 
       socket.onmessage = (event) => {
@@ -46,6 +48,7 @@ export function WebSocketProvider({ children }) {
       };
 
       socket.onclose = () => {
+        if (unmounted) return;
         setConnected(false);
         // Attempt reconnect after 3 seconds
         reconnectTimer = setTimeout(connect, 3000);
@@ -59,6 +62,7 @@ export function WebSocketProvider({ children }) {
     connect();
 
     return () => {
+      unmounted = true;
       clearTimeout(reconnectTimer);
       if (socket) socket.close();
     };

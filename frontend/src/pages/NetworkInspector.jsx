@@ -8,24 +8,33 @@ export function NetworkInspector() {
   const [selectedCase, setSelectedCase] = useState('');
   const [harData, setHarData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const { showToast } = useToast();
 
   useEffect(() => {
-    api.getTestCases().then((cases) => {
-      setTestCases(cases);
-      if (cases.length > 0) {
-        setSelectedCase(cases[0].id);
-        loadHar(cases[0].id);
-      }
-    });
+    api
+      .getTestCases()
+      .then((cases) => {
+        setTestCases(cases);
+        if (cases.length > 0) {
+          setSelectedCase(cases[0].id);
+          loadHar(cases[0].id);
+        }
+      })
+      .catch((err) => {
+        setError(err.message || 'Failed to load test cases.');
+        showToast('Failed to load test cases: ' + err.message, 'error');
+      });
   }, []);
 
   const loadHar = async (caseId) => {
     try {
       setLoading(true);
+      setError('');
       const data = await api.getHar(caseId);
       setHarData(data);
     } catch (err) {
+      setError(err.message || 'Failed to load HAR data.');
       showToast('Failed to load HAR: ' + err.message, 'error');
     } finally {
       setLoading(false);
@@ -46,16 +55,20 @@ export function NetworkInspector() {
         </p>
       </div>
 
-      <div className="flex items-center justify-between p-4 rounded-2xl border border-slate-200 dark:border-surface-borderDark bg-white dark:bg-surface-cardDark shadow-sm">
-        <div className="flex items-center gap-3">
-          <label className="text-xs font-semibold text-slate-500">Test Case:</label>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-slate-200 dark:border-surface-borderDark bg-white dark:bg-surface-cardDark shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <label htmlFor="har-testcase-select" className="text-xs font-semibold text-slate-500 shrink-0">
+            Test Case:
+          </label>
           <select
+            id="har-testcase-select"
+            aria-label="Select test case for HAR inspection"
             value={selectedCase}
             onChange={(e) => {
               setSelectedCase(e.target.value);
               loadHar(e.target.value);
             }}
-            className="px-3 py-1.5 text-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900"
+            className="px-3 py-1.5 text-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 max-w-xs"
           >
             {testcases.map((tc) => (
               <option key={tc.id} value={tc.id}>
@@ -75,6 +88,7 @@ export function NetworkInspector() {
             a.href = url;
             a.download = `${selectedCase}.har`;
             a.click();
+            URL.revokeObjectURL(url);
             showToast('HAR file downloaded!', 'success');
           }}
           disabled={!harData}
@@ -84,6 +98,12 @@ export function NetworkInspector() {
           <span>Export HAR</span>
         </button>
       </div>
+
+      {error && (
+        <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300">
+          {error}
+        </div>
+      )}
 
       <div className="rounded-2xl border border-slate-200 dark:border-surface-borderDark bg-white dark:bg-surface-cardDark overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
@@ -97,7 +117,16 @@ export function NetworkInspector() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-              {entries.length === 0 ? (
+              {loading ? (
+                <tr>
+                  <td colSpan={4} className="p-8 text-center text-slate-500">
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      Loading HAR entries...
+                    </span>
+                  </td>
+                </tr>
+              ) : entries.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="p-8 text-center text-slate-500 italic">
                     No network entries recorded for this test case.

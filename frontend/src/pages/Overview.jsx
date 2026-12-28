@@ -172,7 +172,7 @@ export function Overview() {
       {/* ──────────────────────────────────────────────────────────────────────────
           4 CORE KPI PILLARS (Scorecard)
           ────────────────────────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Pillar 1: Test Health & Pass Rate */}
         <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500">
@@ -478,7 +478,7 @@ export function Overview() {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-1">
           {/* Item 1: Desktop Browsers */}
           <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40">
             <div className="flex items-center justify-between mb-2">

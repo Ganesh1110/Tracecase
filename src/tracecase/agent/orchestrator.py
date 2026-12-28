@@ -221,6 +221,26 @@ class LocalQAAgentOrchestrator:
             f"- [{s.status}] {s.id}: {s.description} (tool={s.suggested_tool or 'any'})"
             for s in state.plan
         )
+        schema_lines: list[str] = []
+        for t in self.tool_registry.list_tools():
+            if t.name not in tool_names:
+                continue
+            js = t.input_schema.model_json_schema()
+            req = set(js.get("required") or [])
+            props = js.get("properties") or {}
+            arg_parts: list[str] = []
+            for k, v in props.items():
+                tstr = str(v.get("type", "any"))
+                bounds: list[str] = []
+                if "minimum" in v:
+                    bounds.append(f">={v['minimum']}")
+                if "maximum" in v:
+                    bounds.append(f"<={v['maximum']}")
+                suffix = f" [{', '.join(bounds)}]" if bounds else ""
+                arg_parts.append(f"{k}: {tstr}{'*' if k in req else ''}{suffix}")
+            args_fmt = ", ".join(arg_parts)
+            schema_lines.append(f"- {t.name}({args_fmt})")
+        tool_schemas_text = "\n".join(schema_lines)
         obs_text = self._format_observations_for_prompt(state)
         messages = [
             Message(role="system", content=_DECIDE_SYSTEM_PROMPT),
@@ -229,10 +249,10 @@ class LocalQAAgentOrchestrator:
                 content=(
                     f"Objective: {state.objective}\n"
                     f"Iteration: {state.current_iteration}/{state.max_iterations}\n"
-                    f"Allowed tools: {', '.join(tool_names)}\n"
+                    f"Allowed tools (* = required arg):\n{tool_schemas_text}\n\n"
                     f"Current plan:\n{plan_text}\n\n"
                     f"Observations:\n{obs_text}\n\n"
-                    "Choose the single next action."
+                    "Choose the single next action using the exact parameter names listed above."
                 ),
             ),
         ]

@@ -84,10 +84,14 @@ export function VisualRegression() {
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+            <label
+              htmlFor="vr-baseline-path"
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1"
+            >
               Baseline Screenshot Path
             </label>
             <input
+              id="vr-baseline-path"
               type="text"
               placeholder="e.g. recordings/login/screenshots/001_click.png"
               value={baseline}
@@ -97,10 +101,14 @@ export function VisualRegression() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+            <label
+              htmlFor="vr-candidate-path"
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1"
+            >
               Candidate Screenshot Path
             </label>
             <input
+              id="vr-candidate-path"
               type="text"
               placeholder="e.g. recordings/login/replay_runs/.../001_click.png"
               value={candidate}
@@ -111,10 +119,14 @@ export function VisualRegression() {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+          <label
+            htmlFor="vr-ignore-regions"
+            className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1"
+          >
             Ignore / Mask Regions (optional: x,y,width,height per line)
           </label>
           <textarea
+            id="vr-ignore-regions"
             rows={2}
             placeholder="e.g. 0,0,200,50"
             value={maskRegion}
@@ -123,12 +135,14 @@ export function VisualRegression() {
           />
         </div>
 
-        <div className="flex items-center justify-between pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <div className="flex items-center gap-3">
-            <label className="text-xs font-semibold text-slate-500">
+            <label htmlFor="vr-diff-tolerance" className="text-xs font-semibold text-slate-500">
               Diff Tolerance: {(threshold * 100).toFixed(0)}%
             </label>
             <input
+              id="vr-diff-tolerance"
+              aria-label="Diff Tolerance"
               type="range"
               min="0.01"
               max="0.5"
@@ -206,18 +220,14 @@ export function VisualRegression() {
                 alt="Candidate"
                 className="absolute inset-0 w-full h-full object-contain"
               />
+              <img
+                src={`/api/diff/image?path=${encodeURIComponent(result.baseline_path)}`}
+                alt="Baseline"
+                className="absolute inset-0 w-full h-full object-contain"
+                style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
+              />
               <div
-                className="absolute inset-0 overflow-hidden"
-                style={{ width: `${sliderPos}%` }}
-              >
-                <img
-                  src={`/api/diff/image?path=${encodeURIComponent(result.baseline_path)}`}
-                  alt="Baseline"
-                  className="w-full h-full object-contain max-w-none"
-                />
-              </div>
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-brand-500 shadow"
+                className="absolute top-0 bottom-0 w-0.5 bg-brand-500 shadow pointer-events-none"
                 style={{ left: `${sliderPos}%` }}
               />
             </div>

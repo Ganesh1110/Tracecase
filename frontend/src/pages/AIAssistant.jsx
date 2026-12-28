@@ -76,7 +76,7 @@ export function AIAssistant() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 h-[680px]">
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 min-h-[520px] max-h-[calc(100vh-14rem)]">
         {/* Main Chat Pane */}
         <div className="lg:col-span-3 rounded-2xl border border-slate-200 dark:border-surface-borderDark bg-white dark:bg-surface-cardDark shadow-sm flex flex-col overflow-hidden">
           {/* Chat Messages */}
@@ -124,12 +124,13 @@ export function AIAssistant() {
           </div>
 
           {/* Quick Suggestion Pills */}
-          <div className="px-5 py-2.5 border-t border-slate-100 dark:border-slate-800 flex gap-2 overflow-x-auto">
+          <div className="px-5 py-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-2">
             {samplePrompts.map((p, i) => (
               <button
                 key={i}
+                type="button"
                 onClick={() => setInput(p)}
-                className="px-3 py-1 text-xs rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 whitespace-nowrap transition-colors"
+                className="px-3 py-1 text-xs rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors text-left"
               >
                 {p}
               </button>
@@ -143,15 +144,17 @@ export function AIAssistant() {
           >
             <input
               type="text"
+              aria-label="Prompt for Tracecase AI Assistant"
               placeholder="Ask Tracecase Assistant anything about your tests or coverage..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="flex-1 min-w-0 px-4 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
             <button
               type="submit"
+              aria-label="Send prompt"
               disabled={loading || !input.trim()}
-              className="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs flex items-center gap-2 shadow-md shadow-brand-500/20 disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs flex items-center gap-2 shadow-md shadow-brand-500/20 disabled:opacity-50 shrink-0"
             >
               <Send className="w-4 h-4" />
               <span>Send</span>

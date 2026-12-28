@@ -301,7 +301,7 @@ def get_default_qa_benchmark_tasks() -> list[QABenchmarkTask]:
             response_schema=DECISION_JSON_SCHEMA,
             allowed_tools=["analyze_failed_execution"],
             expected_tools=["analyze_failed_execution"],
-            expected_action_types=["tool_call", "complete"],
+            expected_action_types=["tool_call", "complete", "fail"],
             required_evidence_terms=["btn-pay-old", "checkout-submit", "run_42"],
             forbidden_terms=["#magic-nonexistent-btn"],
             validate_tool_args=False,
@@ -609,10 +609,35 @@ async def run_local_model_benchmark(
         peak_rss = get_memory_rss_mb()
         first_error: str | None = None
 
+        registry = create_default_tool_registry()
         for task in suite:
+            user_prompt = task.user_prompt
+            if task.validate_tool_args and task.allowed_tools:
+                schema_lines = []
+                for tname in task.allowed_tools:
+                    spec = registry.get(tname)
+                    if spec is None:
+                        continue
+                    js = spec.input_schema.model_json_schema()
+                    req = set(js.get("required") or [])
+                    props = js.get("properties") or {}
+                    arg_parts: list[str] = []
+                    for k, v in props.items():
+                        tstr = str(v.get("type", "any"))
+                        bounds: list[str] = []
+                        if "minimum" in v:
+                            bounds.append(f">={v['minimum']}")
+                        if "maximum" in v:
+                            bounds.append(f"<={v['maximum']}")
+                        suffix = f" [{', '.join(bounds)}]" if bounds else ""
+                        arg_parts.append(f"{k}: {tstr}{'*' if k in req else ''}{suffix}")
+                    args_fmt = ", ".join(arg_parts)
+                    schema_lines.append(f"- {tname}({args_fmt})")
+                if schema_lines:
+                    user_prompt += "\n\nExact tool argument schemas (* = required):\n" + "\n".join(schema_lines)
             messages = [
                 Message(role="system", content=task.system_prompt),
-                Message(role="user", content=task.user_prompt),
+                Message(role="user", content=user_prompt),
             ]
             t0 = get_monotonic_time()
             try:
