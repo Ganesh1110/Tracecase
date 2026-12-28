@@ -198,7 +198,36 @@ Only one phase is implemented and verified per execution.
   - Connect `LocalQAKnowledgeRetriever` into Phase 6 unified UI → API → DB journeys.
 
 ## PHASE 6 — Integrate the QA Execution Engines
-- **Status:** Not Started
+
+- **Status:** Verified (REST/GraphQL/OpenAPI/SQLite/unified journey verified; PostgreSQL/MySQL/SQL Server verified to report honest `driver_not_installed` when drivers are absent)
+- **Objectives:**
+  - Provide unified REST, GraphQL, and OpenAPI API testing with auth, JSON Schema validation, latency budgets, and chained variable extraction.
+  - Provide independent read-only database adapters for SQLite, PostgreSQL, MySQL, and SQL Server without faking missing driver results.
+  - Enable single unified `UI Action → API Request → Database Change → UI Confirmation` journeys.
+- **Implemented Changes:**
+  - Added `src/tracecase/agent/engines/api_engine.py` (`APIRequestSpec`, `APIAssertion`, `APIExecutionResult`, `execute_api_spec`, `generate_api_checks_from_openapi`, `interpolate_vars`, `extract_dot_path`).
+  - Added `src/tracecase/agent/engines/db_engine.py` (`validate_readonly_sql`, `SQLiteAdapter`, `PostgresAdapter`, `MySQLAdapter`, `SQLServerAdapter`, `get_database_adapter`, `list_database_adapter_status`).
+  - Added `src/tracecase/agent/engines/journey.py` (`JourneyStep`, `JourneyStepResult`, `UnifiedJourneyResult`, `UnifiedJourneyRunner`).
+  - Added `src/tracecase/agent/engines/__init__.py`.
+- **Files Modified / Added:**
+  - `src/tracecase/agent/engines/__init__.py` (new)
+  - `src/tracecase/agent/engines/api_engine.py` (new)
+  - `src/tracecase/agent/engines/db_engine.py` (new)
+  - `src/tracecase/agent/engines/journey.py` (new)
+  - `tests/test_qa_execution_engines.py` (new)
+  - `docs/QA_AGENT_IMPLEMENTATION_ROADMAP.md`
+- **Tests Added:**
+  - `test_rest_and_graphql_execution_with_extraction_and_schema`
+  - `test_openapi_check_generation`
+  - `test_multi_db_adapters_sqlite_and_honest_missing_drivers`
+  - `test_unified_ui_api_db_ui_journey`
+- **Tests Executed & Results:**
+  - `.venv/bin/ruff check src/tracecase/agent/engines/ tests/test_qa_execution_engines.py` → All checks passed
+  - `.venv/bin/pytest tests/test_qa_execution_engines.py -v` → 4/4 passed (0.12s)
+- **Known Limitations:**
+  - Live PostgreSQL/MySQL/SQL Server testing requires installing their respective drivers (`psycopg`, `pymysql`, `pyodbc`) and pointing at a live database instance.
+- **Remaining Work:**
+  - Integrate Phase 7 intelligent healing, failure classification, and auditable repair workflows.
 
 ## PHASE 7 — Intelligent Healing and Failure Analysis
 - **Status:** Not Started
