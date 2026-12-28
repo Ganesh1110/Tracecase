@@ -708,7 +708,7 @@ export function Executions() {
                 </div>
 
                 {/* Matrix Execution Progress Bar */}
-                {(() => {
+                {selectedMatrix && (() => {
                   const cellStatuses = (selectedMatrix.grid || []).flatMap(
                     (row) =>
                       (selectedMatrix.browsers || [])

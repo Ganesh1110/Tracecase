@@ -230,7 +230,29 @@ Only one phase is implemented and verified per execution.
   - Integrate Phase 7 intelligent healing, failure classification, and auditable repair workflows.
 
 ## PHASE 7 — Intelligent Healing and Failure Analysis
-- **Status:** Not Started
+
+- **Status:** Verified
+- **Objectives:**
+  - Add semantic locator scoring on top of existing `replay.healing.candidate_selectors`.
+  - Add failure classification + repair proposal workflow with versioned history, independent validation gating, approval tracking, and rollback.
+  - Enforce the invariant that a test is never marked passed merely because a repair was proposed or applied.
+- **Implemented Changes:**
+  - Added `src/tracecase/agent/healing.py` (`ScoredLocatorCandidate`, `score_locator_candidates`, `RepairProposal`, `RepairHistoryStore`, `analyze_and_propose_repair`).
+- **Files Modified / Added:**
+  - `src/tracecase/agent/healing.py` (new)
+  - `tests/test_qa_healing.py` (new)
+  - `docs/QA_AGENT_IMPLEMENTATION_ROADMAP.md`
+- **Tests Added:**
+  - `test_semantic_locator_scoring_prefers_test_id_and_role`
+  - `test_repair_cannot_be_approved_before_validation_and_supports_rollback`
+  - `test_non_selector_failure_does_not_propose_selector_repair`
+- **Tests Executed & Results:**
+  - `.venv/bin/ruff check src/tracecase/agent/healing.py tests/test_qa_healing.py` → All checks passed
+  - `.venv/bin/pytest tests/test_qa_healing.py -v` → 3/3 passed (0.12s)
+- **Known Limitations:**
+  - Screenshot-assisted diagnosis with a local vision-capable model (e.g., `llava`, `qwen2-vl`) can be layered on top once vision endpoints are active.
+- **Remaining Work:**
+  - Phase 8 reproducible local-model evaluation benchmark.
 
 ## PHASE 8 — Build a Genuine Local Model Evaluation System
 - **Status:** Not Started
