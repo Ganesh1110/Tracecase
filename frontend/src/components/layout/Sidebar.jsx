@@ -65,7 +65,7 @@ const navSections = [
         badge: "Smart",
       },
       {
-        name: "Autonomous Exploration",
+        name: "Auto Exploration",
         to: "/explore",
         icon: Compass,
         badge: "New",

@@ -7,7 +7,7 @@ This package provides tools for QA engineers to:
 - Generate structured test case documentation (JSON, Markdown, HTML)
 """
 
-__version__ = "0.3.0b1"
+__version__ = "0.3.0b2"
 __author__ = "Tracecase Team"
 
 from tracecase.models import (

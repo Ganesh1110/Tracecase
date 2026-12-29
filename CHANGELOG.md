@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.2] - 2026-12-29
+
+### Added
+- **Phase 3 — Visual Testing & Smart Execution**:
+  - SmartUI visual diff upgrades: rectangular ignore/mask regions, DOM-aware snapshot diffs, baseline approval workflow (`pending` / `approved` / `rejected`), and interactive side-by-side comparison slider in Studio (`src/tracecase/replay/visual.py`, `VisualRegression.jsx`).
+  - HyperExecute-style smart sharding (`auto_split_shards` via LPT bin-packing), retry policies, and concurrent `MatrixOrchestrator` (`src/tracecase/ci/orchestrator.py`).
+  - Integrations Hub with secret-redacted config and outbound connectors for Slack, Jira, Linear, GitHub PR checks, and GitLab commit statuses (`src/tracecase/integrations/`).
+- **Phase 8 — Local Model QA Benchmark & Autonomous Agent Studio**:
+  - Real local-model benchmark harness covering tool selection, argument schema validation, planning, evidence grounding, failure recovery, p50/p95 latency, and peak RSS (`src/tracecase/agent/benchmark.py`).
+  - Integrated `/api/agent/*` endpoints (tasks, approval/resume, cancel, knowledge search/reindex, API/DB/journey engines, repair lifecycle, benchmarks) and **Autonomous Tasks** tab in `AgentTesting.jsx`.
+  - Compact Pydantic tool parameter schemas with required markers and numeric `min`/`max` bounds injected into agent and benchmark prompts.
+  - Workspace-scoped corpus reindexing endpoint (`POST /api/agent/knowledge/reindex`) with explicit `project_id` and `environment` provenance.
+- **Internal QA Release Security & Stability**:
+  - Scoped CORS defaults to loopback origins (configurable via `TRACECASE_ALLOWED_ORIGINS`) and added opt-in constant-time `TRACECASE_API_TOKEN` middleware for shared internal QA deployments.
+  - Local-Only enforcement hardened across all inference entry points with redirect validation, DNS rebinding IP pinning, and cloud metadata endpoint blocking.
+  - Conservative `legacy_unverified` classification for historical evaluations and legacy corpus migration quarantine.
+  - Crash-safe approval execution state tracking (`approved -> executing -> succeeded/failed`) with `idempotency_key` propagation.
+  - Operation-level approval policies for mutating HTTP requests (`POST`/`PUT`/`PATCH`/`DELETE`), sensitive SQL reads, and destructive browser actions.
+
+### Fixed
+- Missing `Download` icon import causing crash on `/testcases/:id` **Code (Export)** tab.
+- Sidebar collapsed width (`w-18` -> `w-16`), auto-collapse below `1024px`, dynamic `aria-label`, and `Auto Exploration` label truncation.
+- Responsive overflow fixes on Overview (`/`), Agent Assurance (`/agent-testing`), AI Assistant (`/ai-assistant`), Visual Diff (`/visual-diff`), Network Inspector (`/network`), and Settings (`/settings`).
+- Guarded `import resource` in `src/tracecase/telemetry.py` for Windows compatibility.
+- Updated default seed model tag from `llama3:8b` to `llama3.1:8b`.
+
+### Verified
+- **23/23 Studio routes** passed live interactive browser E2E (`0` console errors, `0` HTTP >= 400 errors).
+- Live **Phase 8 benchmark** passed **7/7 (100.0%)** on real local Ollama `llama3.1:8b` (`P50: 5,124.9 ms`, `P95: 12,088.5 ms`, `RSS: 58.5 MB`).
+- Live autonomous QA loop completed `inspect_application -> search_test_corpus -> complete` end-to-end.
+
 ## [0.3.0-beta.1] - 2026-12-28
 
 ### Added

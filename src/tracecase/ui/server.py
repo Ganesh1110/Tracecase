@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
+import os
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,7 +12,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from tracecase import __version__
@@ -37,14 +39,43 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Enable CORS for development flexibility
+    # Scoped CORS origins (defaults to local Studio / Vite dev origins; override via TRACECASE_ALLOWED_ORIGINS)
+    raw_origins = os.getenv("TRACECASE_ALLOWED_ORIGINS", "")
+    if raw_origins.strip():
+        allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+    else:
+        allowed_origins = [
+            "http://127.0.0.1:8000",
+            "http://localhost:8000",
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+        ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Optional Bearer / X-Tracecase-Token auth guard for shared internal QA deployments
+    configured_token = os.getenv("TRACECASE_API_TOKEN", "").strip()
+    if configured_token:
+        @app.middleware("http")
+        async def _api_token_guard(request: Request, call_next):
+            path = request.url.path
+            if path.startswith("/api/") and request.method != "OPTIONS":
+                auth_header = request.headers.get("Authorization", "")
+                bearer = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
+                header_tok = request.headers.get("X-Tracecase-Token", "").strip()
+                query_tok = request.query_params.get("token", "").strip()
+                supplied = bearer or header_tok or query_tok
+                if not supplied or not hmac.compare_digest(supplied, configured_token):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "Unauthorized: valid TRACECASE_API_TOKEN required."},
+                    )
+            return await call_next(request)
 
     # Mount API routes
     app.include_router(api_router)
@@ -84,6 +115,12 @@ def start_server(
     log_level: str = "info",
 ) -> None:
     """Launch the uvicorn web server."""
+    if host not in ("127.0.0.1", "localhost", "::1") and not os.getenv("TRACECASE_API_TOKEN", "").strip():
+        logger.warning(
+            "Tracecase Studio is binding to non-loopback host '%s' without TRACECASE_API_TOKEN set. "
+            "Set TRACECASE_API_TOKEN before exposing Studio to a shared internal QA network.",
+            host,
+        )
     app = create_app()
 
     if open_browser:

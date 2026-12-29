@@ -4608,6 +4608,43 @@ async def search_agent_knowledge(
     return bundle.model_dump(mode="json")
 
 
+class KnowledgeReindexRequest(BaseModel):
+    directory: str = "recordings"
+    project_id: str = "default_project"
+    environment: str = "default"
+
+
+@router.post("/agent/knowledge/reindex")
+async def reindex_agent_knowledge(req: KnowledgeReindexRequest) -> dict[str, Any]:
+    """Reindex testcase.json files under a workspace directory with verified project/environment provenance."""
+    from tracecase.index.store import DEFAULT_DB_PATH, index_directory
+
+    workspace_root = Path.cwd().resolve()
+    target_dir = (workspace_root / req.directory).resolve() if not Path(req.directory).is_absolute() else Path(req.directory).resolve()
+    if target_dir != workspace_root and workspace_root not in target_dir.parents:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Directory '{target_dir}' is outside the allowed workspace root.",
+        )
+    if not target_dir.exists() or not target_dir.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Directory not found: '{target_dir}'.",
+        )
+    count = index_directory(
+        target_dir,
+        db_path=DEFAULT_DB_PATH,
+        project_id=req.project_id,
+        environment=req.environment,
+    )
+    return {
+        "indexed": count,
+        "directory": str(target_dir),
+        "project_id": req.project_id,
+        "environment": req.environment,
+    }
+
+
 @router.post("/agent/engines/api")
 async def run_agent_api_engine(spec_payload: dict[str, Any]) -> dict[str, Any]:
     """Execute a REST or GraphQL APIRequestSpec through the unified API engine."""
