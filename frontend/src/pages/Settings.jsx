@@ -34,6 +34,7 @@ export function Settings() {
     ai_temperature: "0.2",
     theme: "dark",
   });
+  const [initialSettings, setInitialSettings] = useState(null);
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [health, setHealth] = useState(null);
@@ -43,15 +44,23 @@ export function Settings() {
   useEffect(() => {
     api
       .getSettings()
-      .then((loaded) =>
-        setSettings((prev) => ({
-          ...prev,
+      .then((loaded) => {
+        const normalized = {
+          default_browser: "chromium",
+          default_timeout: "30000",
+          ai_provider: "ollama",
+          ai_model: "llama3",
+          ai_api_base: "http://127.0.0.1:11434",
+          ai_api_key: "",
+          theme: "dark",
           ...loaded,
           ai_local_only: loaded.ai_local_only ?? "true",
           ai_context_length: loaded.ai_context_length ?? "4096",
           ai_temperature: loaded.ai_temperature ?? "0.2",
-        }))
-      )
+        };
+        setSettings(normalized);
+        setInitialSettings(normalized);
+      })
       .catch((err) => {
         setLoadError(err?.message || "Failed to load settings from backend.");
       });
@@ -97,7 +106,18 @@ export function Settings() {
     e.preventDefault();
     try {
       setLoading(true);
-      await api.updateSettings(settings);
+      // Send only modified keys so changing browser/timeout/theme isn't blocked by an untouched AI endpoint
+      const payload = initialSettings
+        ? Object.fromEntries(
+            Object.entries(settings).filter(([k, v]) => initialSettings[k] !== v)
+          )
+        : settings;
+      if (Object.keys(payload).length === 0) {
+        showToast("No setting changes to save.", "info");
+        return;
+      }
+      await api.updateSettings(payload);
+      setInitialSettings({ ...settings });
       if (settings?.default_browser) {
         localStorage.setItem("tracecase_default_browser", settings.default_browser);
         window.dispatchEvent(

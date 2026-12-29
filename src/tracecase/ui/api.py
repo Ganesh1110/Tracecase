@@ -2116,7 +2116,12 @@ async def update_app_settings(req: SettingsUpdateRequest) -> dict[str, str]:
     eff_provider = (merged.get("ai_provider") or "ollama").lower().strip()
     eff_local_only = (merged.get("ai_local_only") or "true").lower() != "false"
     eff_base = merged.get("ai_api_base") or ""
-    if eff_provider != "null" and eff_local_only and ("ai_api_base" in updates or "ai_local_only" in updates or "ai_provider" in updates):
+    ai_policy_changed = (
+        ("ai_api_base" in updates and updates["ai_api_base"] != current.get("ai_api_base"))
+        or ("ai_local_only" in updates and updates["ai_local_only"] != current.get("ai_local_only"))
+        or ("ai_provider" in updates and updates["ai_provider"] != current.get("ai_provider"))
+    )
+    if eff_provider != "null" and eff_local_only and ai_policy_changed:
         try:
             validate_endpoint_policy(eff_base, local_only=True, provider=eff_provider)
         except ProviderRuntimeError as exc:
@@ -4459,6 +4464,8 @@ async def create_and_run_orchestrator_task(req: AgentTaskCreateRequest) -> dict[
         task_store=store,
         knowledge_retriever=retriever,
     )
+    import uuid
+
     task_id = f"agent_{uuid.uuid4().hex[:12]}"
     ctx = ToolExecutionContext(
         run_id=task_id,

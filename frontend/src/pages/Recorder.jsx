@@ -31,6 +31,7 @@ import {
   Search,
   ExternalLink,
   Laptop,
+  Tablet,
   Smartphone,
   Sliders,
   Terminal,
@@ -199,7 +200,29 @@ export function Recorder() {
   ]);
   const [activeTabId, setActiveTabId] = useState(0);
   const [latencyMs, setLatencyMs] = useState(1);
-  const [deviceMode, setDeviceMode] = useState("desktop"); // 'desktop' | 'mobile'
+  const [deviceMode, setDeviceMode] = useState("desktop"); // 'desktop' | 'mobile' | 'tablet'
+  const [selectedDeviceId, setSelectedDeviceId] = useState("samsung_galaxy_s26");
+
+  const STUDIO_DEVICE_MODELS = {
+    mobile: [
+      { id: "samsung_galaxy_s26", name: "Samsung Galaxy S26", width: 360, height: 780 },
+      { id: "galaxy_s26_ultra", name: "Samsung Galaxy S26 Ultra", width: 412, height: 915 },
+      { id: "iphone_18", name: "Apple iPhone 18", width: 402, height: 874 },
+      { id: "iphone_18_pro_max", name: "Apple iPhone 18 Pro Max", width: 440, height: 956 },
+      { id: "iphone_15_pro", name: "Apple iPhone 15 Pro", width: 393, height: 852 },
+      { id: "pixel_8_pro", name: "Google Pixel 8 Pro", width: 412, height: 892 },
+    ],
+    tablet: [
+      { id: "ipad_pro_11", name: "iPad Pro 11\"", width: 834, height: 1194 },
+      { id: "galaxy_tab_s10", name: "Galaxy Tab S10", width: 800, height: 1280 },
+    ],
+  };
+
+  const activeDeviceModel =
+    deviceMode === "mobile" || deviceMode === "tablet"
+      ? STUDIO_DEVICE_MODELS[deviceMode].find((d) => d.id === selectedDeviceId) ||
+        STUDIO_DEVICE_MODELS[deviceMode][0]
+      : null;
 
   // Active Dialog & File Chooser Overlays
   const [activeDialog, setActiveDialog] = useState(null);
@@ -798,12 +821,18 @@ export function Recorder() {
     }
   };
 
-  const handleDeviceModeChange = (mode) => {
+  const handleDeviceModeChange = (mode, presetId = null) => {
     setDeviceMode(mode);
-    if (mode === "mobile") {
-      setViewportDims({ width: 393, height: 852 });
+    if (mode === "mobile" || mode === "tablet") {
+      const models = STUDIO_DEVICE_MODELS[mode];
+      const chosen =
+        (presetId && models.find((d) => d.id === presetId)) ||
+        models.find((d) => d.id === selectedDeviceId) ||
+        models[0];
+      setSelectedDeviceId(chosen.id);
+      setViewportDims({ width: chosen.width, height: chosen.height });
       if (streamConnected) {
-        sendInputEvent({ event_type: "resize", width: 393, height: 852 });
+        sendInputEvent({ event_type: "resize", width: chosen.width, height: chosen.height });
       }
     } else {
       setViewportDims({ width: 1280, height: 720 });
@@ -1209,7 +1238,7 @@ export function Recorder() {
       {/* ──────────────────────────────────────────────────────────────────────────
           STUDIO TOP BAR (Matches Screenshots 1, 2, 3)
           ────────────────────────────────────────────────────────────────────────── */}
-      <header className="h-14 px-4 bg-white dark:bg-surface-panelDark border-b border-slate-200 dark:border-surface-borderDark flex items-center justify-between shrink-0 z-30 transition-colors overflow-x-auto scrollbar-none gap-2">
+      <header className="min-h-14 px-3 sm:px-4 py-2 bg-white dark:bg-surface-panelDark border-b border-slate-200 dark:border-surface-borderDark flex flex-wrap items-center justify-between shrink-0 z-30 transition-colors gap-2">
         {/* Left: Authoring Steps, Timer, Passed/Edited/Warning Counters, Pause */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Brand & Authoring Steps */}
@@ -1311,6 +1340,41 @@ export function Recorder() {
 
         {/* Right: Environment, Advanced Settings, Variables, Save, Exit */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Full-Screen Browser Launch (Native Headed Playwright Window) */}
+          <button
+            type="button"
+            onClick={async () => {
+              const target = (chromeUrl || "").trim();
+              if (!target) {
+                showToast("Enter a target URL first to launch full-screen browser.", "error");
+                return;
+              }
+              const normalized = /^https?:\/\//i.test(target) ? target : `http://${target}`;
+              try {
+                const session = await api.startRecording({
+                  url: normalized,
+                  browser: browser || "chromium",
+                  headless: false,
+                  timeout: 0,
+                  project_id: currentProject?.id || "default_project",
+                  embedded: false,
+                });
+                showToast(
+                  `Full-screen browser launched (${session.session_id})! Use the floating controls to record.`,
+                  "success"
+                );
+              } catch (err) {
+                showToast(err.message || "Failed to launch full-screen browser.", "error");
+              }
+            }}
+            aria-label="Open Full-Screen Browser"
+            title="Launch a real full-screen Playwright browser window with floating Start/Pause/Stop controls"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-brand-500" />
+            <span className="hidden xl:inline">Full-Screen Browser</span>
+          </button>
+
           {/* Set Environment */}
           <button
             type="button"
@@ -1395,9 +1459,9 @@ export function Recorder() {
       {/* ──────────────────────────────────────────────────────────────────────────
           MAIN SPLIT VIEW: LEFT (AUTHORING STEPS) + RIGHT (GOOGLE CHROME BROWSER)
           ────────────────────────────────────────────────────────────────────────── */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* ── LEFT PANE: AUTHORING STEPS LIST + BOTTOM AI/STEP BAR (~40% width) ── */}
-        <div className="w-[380px] lg:w-[420px] xl:w-[450px] border-r border-slate-200 dark:border-surface-borderDark flex flex-col bg-white dark:bg-surface-panelDark shrink-0 transition-colors justify-between">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
+        {/* ── LEFT PANE: AUTHORING STEPS LIST + BOTTOM AI/STEP BAR ── */}
+        <div className="w-full lg:w-[360px] xl:w-[420px] max-h-[42%] lg:max-h-none border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-surface-borderDark flex flex-col bg-white dark:bg-surface-panelDark shrink-0 transition-colors justify-between min-h-0">
           {/* Steps List Area or Center Empty State */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {/* EMPTY STATE (Matches Screenshot 1) */}
@@ -1420,44 +1484,66 @@ export function Recorder() {
                 </div>
               </div>
             ) : (
-              /* POPULATED STEPS LIST (Matches Screenshots 2 & 3) */
+              /* POPULATED STEPS LIST */
               <div className="space-y-2.5">
                 {liveSteps.map((step, idx) => {
+                  const stepLabel =
+                    step.description ||
+                    step.description_short ||
+                    step.description_detailed ||
+                    step.action_type ||
+                    step.action ||
+                    `Step ${idx + 1}`;
+                  const stepKind = (step.action_type || step.action || "action").toLowerCase();
+                  const stepMeta = step.element?.selector || step.url || step.value || "";
                   return (
                     <div
                       key={idx}
-                      className="group relative rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 hover:border-slate-300 dark:hover:border-slate-700 shadow-xs p-3 transition-all"
+                      className="group relative rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 hover:border-brand-300 dark:hover:border-brand-700 shadow-xs p-3 transition-all"
                     >
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          {/* Expand chevron */}
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          {/* Step number badge */}
+                          <span className="mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                            {idx + 1}
+                          </span>
 
                           {/* Action Icon */}
-                          {step.action_type === "navigate" || step.action === "navigate" ? (
-                            <Globe className="w-4 h-4 text-emerald-500 shrink-0" />
-                          ) : step.action_type === "type" || step.action === "type" ? (
-                            <Type className="w-4 h-4 text-emerald-600 shrink-0" />
-                          ) : step.action_type === "scroll" || step.action === "scroll" ? (
-                            <Check className="w-4 h-4 text-emerald-500 shrink-0" />
-                          ) : (
-                            <Wand2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                          )}
-
-                          {/* Description */}
-                          <span className="text-slate-800 dark:text-slate-200 font-medium truncate">
-                            {step.description}
+                          <span className="mt-0.5 shrink-0">
+                            {stepKind === "navigate" ? (
+                              <Globe className="w-4 h-4 text-emerald-500" />
+                            ) : stepKind === "type" || stepKind === "input" ? (
+                              <Type className="w-4 h-4 text-indigo-500" />
+                            ) : stepKind === "scroll" ? (
+                              <Check className="w-4 h-4 text-emerald-500" />
+                            ) : (
+                              <Wand2 className="w-4 h-4 text-brand-500" />
+                            )}
                           </span>
+
+                          {/* Description + subtle selector/URL metadata */}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-slate-800 dark:text-slate-200 font-medium truncate" title={stepLabel}>
+                              {stepLabel}
+                            </div>
+                            {stepMeta && (
+                              <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5" title={stepMeta}>
+                                {stepMeta}
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         {/* Three dots menu */}
-                        <div className="relative">
+                        <div className="relative shrink-0">
                           <button
                             type="button"
+                            aria-label={`Actions for step ${idx + 1}`}
+                            title={`Actions for step ${idx + 1}`}
                             onClick={() =>
                               setActiveStepMenu(activeStepMenu === idx ? null : idx)
                             }
-                            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <MoreHorizontal className="w-3.5 h-3.5" />
                           </button>
@@ -1559,6 +1645,7 @@ export function Recorder() {
               <input
                 ref={inputRef}
                 type="text"
+                aria-label="Add a step or objective"
                 value={nlPrompt}
                 onChange={(e) => {
                   setNlPrompt(e.target.value);
@@ -1573,6 +1660,8 @@ export function Recorder() {
               />
               <button
                 type="submit"
+                aria-label="Submit step"
+                title="Submit step"
                 disabled={!nlPrompt.trim() || promptLoading}
                 className="absolute right-2 w-7 h-7 rounded-full bg-slate-700 hover:bg-slate-900 dark:bg-slate-600 dark:hover:bg-slate-500 text-white flex items-center justify-center transition-all disabled:opacity-30 disabled:cursor-not-allowed shadow-sm"
               >
@@ -1677,7 +1766,7 @@ export function Recorder() {
             </div>
 
             {/* Omnibox Address Bar */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
                 <button
                   type="button"
@@ -1723,34 +1812,67 @@ export function Recorder() {
                 </button>
               </form>
 
-              {/* Viewport Device Mode Toggle (Desktop vs Mobile Emulation) */}
-              <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleDeviceModeChange("desktop")}
-                  className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
-                    deviceMode === "desktop"
-                      ? "bg-white dark:bg-slate-700 text-brand-600 dark:text-brand-400 font-bold shadow-xs"
-                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
-                  }`}
-                  title="Desktop Viewport (1280x720)"
-                >
-                  <Monitor className="w-3 h-3" />
-                  <span className="text-[10px]">Desktop</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeviceModeChange("mobile")}
-                  className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
-                    deviceMode === "mobile"
-                      ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 font-bold shadow-xs"
-                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
-                  }`}
-                  title="Mobile Viewport Emulation (393x852 iPhone 15 Pro)"
-                >
-                  <Smartphone className="w-3 h-3" />
-                  <span className="text-[10px]">Mobile</span>
-                </button>
+              {/* Viewport Device Mode Toggle (Desktop / Mobile / Tablet) + Model Switcher */}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Desktop Mode"
+                    onClick={() => handleDeviceModeChange("desktop")}
+                    className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
+                      deviceMode === "desktop"
+                        ? "bg-white dark:bg-slate-700 text-brand-600 dark:text-brand-400 font-bold shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+                    }`}
+                    title="Desktop Viewport (1280x720)"
+                  >
+                    <Monitor className="w-3 h-3" />
+                    <span className="text-[10px]">Desktop</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Mobile Mode"
+                    onClick={() => handleDeviceModeChange("mobile")}
+                    className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
+                      deviceMode === "mobile"
+                        ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 font-bold shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+                    }`}
+                    title="Mobile Phone Emulation"
+                  >
+                    <Smartphone className="w-3 h-3" />
+                    <span className="text-[10px]">Mobile</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Tablet Mode"
+                    onClick={() => handleDeviceModeChange("tablet")}
+                    className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
+                      deviceMode === "tablet"
+                        ? "bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 font-bold shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+                    }`}
+                    title="Tablet Viewport Emulation"
+                  >
+                    <Tablet className="w-3 h-3" />
+                    <span className="text-[10px]">Tablet</span>
+                  </button>
+                </div>
+
+                {(deviceMode === "mobile" || deviceMode === "tablet") && (
+                  <select
+                    aria-label="Select Device Model"
+                    value={activeDeviceModel?.id || ""}
+                    onChange={(e) => handleDeviceModeChange(deviceMode, e.target.value)}
+                    className="px-2 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  >
+                    {STUDIO_DEVICE_MODELS[deviceMode].map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.width}×{m.height})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
           </div>
@@ -1761,14 +1883,30 @@ export function Recorder() {
             onClick={() => {
               if (canvasRef.current) canvasRef.current.focus();
             }}
-            className={`flex-1 relative bg-slate-100 dark:bg-slate-950 flex flex-col items-center justify-center overflow-auto outline-none select-none cursor-default ${
-              deviceMode === "mobile" ? "p-3 sm:p-5" : ""
+            className={`flex-1 relative bg-slate-100 dark:bg-slate-950 flex flex-col items-center justify-center overflow-auto outline-none select-none cursor-default min-h-0 ${
+              deviceMode === "mobile" || deviceMode === "tablet" ? "p-3 sm:p-4" : ""
             }`}
           >
+            {(deviceMode === "mobile" || deviceMode === "tablet") && activeDeviceModel && (
+              <div className="mb-1.5 text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                {activeDeviceModel.name} · {activeDeviceModel.width}×{activeDeviceModel.height}
+              </div>
+            )}
             <div
+              style={
+                activeDeviceModel
+                  ? {
+                      aspectRatio: `${activeDeviceModel.width} / ${activeDeviceModel.height}`,
+                      maxHeight: "calc(100% - 26px)",
+                      maxWidth: "100%",
+                    }
+                  : undefined
+              }
               className={`flex flex-col items-center justify-center transition-all ${
                 deviceMode === "mobile"
-                  ? "w-[390px] max-w-[92vw] h-[800px] max-h-[calc(100vh-175px)] bg-slate-900 rounded-[44px] p-2.5 shadow-2xl border-4 border-slate-700 ring-1 ring-slate-800/80 relative overflow-hidden shrink-0 my-auto"
+                  ? "h-full w-auto max-w-full bg-slate-900 rounded-[32px] p-2 shadow-2xl border-[3px] border-slate-700 ring-1 ring-slate-800/80 relative overflow-hidden"
+                  : deviceMode === "tablet"
+                  ? "h-full w-auto max-w-full bg-slate-900 rounded-[20px] p-2.5 shadow-2xl border-[3px] border-slate-700 ring-1 ring-slate-800/80 relative overflow-hidden"
                   : "w-full h-full relative"
               }`}
             >
@@ -2054,19 +2192,19 @@ export function Recorder() {
             </div>
           </div>
 
-          {/* Bottom Feature Ribbon (Matches Screenshot 1) */}
-          <div className="h-12 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 flex items-center justify-between shrink-0 select-none text-[11px]">
-            <div className="flex items-center gap-4 overflow-x-auto scrollbar-none text-slate-600 dark:text-slate-300">
+          {/* Bottom Quick Actions Bar */}
+          <div className="min-h-11 py-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-slate-600 dark:text-slate-300">
               <button
                 type="button"
                 onClick={() => {
                   setNlPrompt("Execute custom javascript: console.log('test')");
                   inputRef.current?.focus();
                 }}
-                className="flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
               >
                 <Code2 className="w-3.5 h-3.5 text-slate-400" />
-                <span>Execute Custom Code</span>
+                <span>Custom Code</span>
               </button>
               <button
                 type="button"
@@ -2074,44 +2212,44 @@ export function Recorder() {
                   setNlPrompt("Call API endpoint https://api.example.com/v1");
                   inputRef.current?.focus();
                 }}
-                className="flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
               >
                 <Settings className="w-3.5 h-3.5 text-slate-400" />
-                <span>Call External APIs</span>
+                <span>API Call</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsVariablesOpen(true)}
-                className="flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
               >
                 <span className="font-mono font-bold text-slate-400">{"{x}"}</span>
-                <span>Set Dynamic Values</span>
+                <span>Dynamic Values</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsVariablesOpen(true)}
-                className="flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
               >
                 <Lock className="w-3.5 h-3.5 text-slate-400" />
-                <span>Store Sensitive Keys</span>
+                <span>Secrets</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
                   showToast("TOTP Token synced from local vault", "info");
                 }}
-                className="flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
-                <span>Fetch TOTP in Real Time</span>
+                <span>Live TOTP</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsEnvOpen(true)}
-                className="flex items-center gap-1.5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-brand-600 dark:hover:text-brand-400 transition-colors shrink-0"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
-                <span>Define Reusable Inputs</span>
+                <span>Inputs</span>
               </button>
             </div>
           </div>
@@ -2130,6 +2268,7 @@ export function Recorder() {
               </h3>
               <button
                 type="button"
+                aria-label="Close save modal"
                 onClick={() => setIsSaveModalOpen(false)}
                 className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
               >
@@ -2212,6 +2351,7 @@ export function Recorder() {
               </div>
               <button
                 type="button"
+                aria-label="Close environment settings"
                 onClick={() => setIsEnvOpen(false)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
@@ -2373,6 +2513,7 @@ export function Recorder() {
               </div>
               <button
                 type="button"
+                aria-label="Close advanced settings"
                 onClick={() => setIsSettingsOpen(false)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
@@ -2639,6 +2780,7 @@ export function Recorder() {
             </div>
             <button
               type="button"
+              aria-label="Close variables vault"
               onClick={() => setIsVariablesOpen(false)}
               className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
             >

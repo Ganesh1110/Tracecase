@@ -1,16 +1,18 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { X, Video, Globe, Laptop, Loader2 } from "lucide-react";
+import { X, Video, Globe, Loader2, Maximize2 } from "lucide-react";
 import { api } from "../../services/api";
 import { useToast } from "../../context/ToastContext";
+import { useProject } from "../../context/ProjectContext";
 
 export function RecordModal({ isOpen, onClose }) {
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [browser, setBrowser] = useState("chromium");
-  const [headless, setHeadless] = useState(false);
+  const [mode, setMode] = useState("fullscreen"); // 'fullscreen' | 'embedded' | 'headless'
   const [loading, setLoading] = useState(false);
   const { showToast } = useToast();
+  const { currentProject } = useProject();
   const navigate = useNavigate();
 
   if (!isOpen) return null;
@@ -28,23 +30,30 @@ export function RecordModal({ isOpen, onClose }) {
       ? trimmedUrl
       : `http://${trimmedUrl}`;
 
+    const isEmbedded = mode === "embedded";
+    const isHeadless = mode === "headless" || mode === "embedded";
+
     try {
       setLoading(true);
       const session = await api.startRecording({
         url: normalizedUrl,
         name: name.trim() || undefined,
         browser,
-        headless,
+        headless: isHeadless,
         timeout: 0,
         project_id: currentProject?.id || "default_project",
-        embedded: true,
+        embedded: isEmbedded,
       });
       showToast(
-        `Recording session started (${session.session_id})!`,
+        mode === "fullscreen"
+          ? `Full-screen browser launched (${session.session_id})! Record with the floating controls.`
+          : `Recording session started (${session.session_id})!`,
         "success",
       );
       onClose();
-      navigate("/recorder");
+      if (isEmbedded) {
+        navigate("/recorder");
+      }
     } catch (err) {
       showToast(err.message || "Failed to start recording session.", "error");
     } finally {
@@ -70,6 +79,8 @@ export function RecordModal({ isOpen, onClose }) {
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close launch recorder modal"
             onClick={onClose}
             className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
           >
@@ -126,19 +137,34 @@ export function RecordModal({ isOpen, onClose }) {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
-                Execution Mode
+              <label
+                htmlFor="record-mode-select"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Recording Mode
               </label>
               <select
-                value={headless ? "headless" : "headed"}
-                onChange={(e) => setHeadless(e.target.value === "headless")}
+                id="record-mode-select"
+                aria-label="Recording Mode"
+                value={mode}
+                onChange={(e) => setMode(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
-                <option value="headed">Headed (Visual Window)</option>
+                <option value="fullscreen">Full-Screen Browser (Recommended)</option>
+                <option value="embedded">Embedded Studio Preview</option>
                 <option value="headless">Headless (Background)</option>
               </select>
             </div>
           </div>
+
+          {mode === "fullscreen" && (
+            <div className="p-2.5 rounded-lg bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 text-[11px] text-brand-700 dark:text-brand-300 flex items-center gap-2">
+              <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Opens a real full-screen Playwright window with floating Start / Pause / Stop controls. Steps, screenshots, console &amp; HAR sync straight into Studio.
+              </span>
+            </div>
+          )}
 
           <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100 dark:border-slate-800">
             <button
